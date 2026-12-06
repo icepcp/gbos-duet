@@ -400,7 +400,8 @@ product is 1.9 GB, system 1.0 GB.
    over with scp; `docs/duet-usb.md`). They have a USB keyboard and a USB-C hub (PD, HDMI, USB).
 5. **QEMU test tiers (done, Dec 6):** a cold boot is about 1,370 s, of which about 1,100 s is first-boot
    compilation: odrefresh builds the boot image for 340 s, and dexopt verifies every app for 760 s. Warm boots
-   (`WARM=1`, see "Duet live USB" step 7) skip both. Tiers: *smoke* (stop as soon as the change shows, often
+   (`WARM=1`, see "Duet live USB" step 7) skip both: **measured, a warm boot reaches `boot_completed` at 362 s
+   of guest uptime** (zygote at 59 s, system\_server 112 s, boot animation done 344 s), against 1,368 s cold. Tiers: *smoke* (stop as soon as the change shows, often
    under 2 minutes); *warm* (needs `boot_completed`); *cold* only when system, system\_ext or product change.
    The user gets the image after the smoke test, and the full test runs while they download and flash it.
    KVM doesn't help: it only accelerates guests of the host's own architecture. This host is arm64 without

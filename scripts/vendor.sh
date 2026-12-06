@@ -279,14 +279,15 @@ sudo grep -q 'gbos.target=qemu' $SV/etc/init/gbos-net.rc
 #    GraphicBufferMapper, i.e. our minigbm mapper, as on their krane. Only GLES: Vulkan stays SwiftShader (pastel),
 #    the compositor stays on GLES (skiaglthreaded, as theirs), drm_hwcomposer stays on the client backend.
 #    The read-only default doesn't change (ro.hardware.egl=angle from the command line: ANGLE on SwiftShader).
-#    gbos-gpu picks Mesa per boot through persist.graphics.egl, which libEGL tries before ro.hardware.egl
+#    gbos-gpu picks Mesa per boot (in post-fs-data) through persist.graphics.egl, tried before ro.hardware.egl
 #    (frameworks/native Loader.cpp). That loader neither falls back nor clears the property when the driver
 #    fails: every GL process aborts. So gbos-gpu-watch decides success (SurfaceFlinger's renderer line names the
 #    Mali) or failure (Mesa didn't load, SurfaceFlinger restarts, a non-Mali renderer, no renderer line in 120 s,
 #    GPU faults in dmesg), and on failure clears the property, restarts the framework (stop; start: no reboot,
 #    which on a Duet means the developer screen and ChromeOS), and leaves gpu-failed on GBOS-LOGS so later boots
 #    of the same build stay on the CPU. gbos.cfg on GBOS-LOGS overrides (gpu=off|on|auto); gpu.txt in each boot
-#    folder says what happened. Default: auto on the Duet, off under QEMU (no Mali); androidboot.gbos.gpu=... on
+#    folder says what happened. Default: auto (Mesa only if a render node is driven by panfrost, so never under
+#    QEMU, which has no Mali; and only for androidboot.gbos.target=duet); androidboot.gbos.gpu=... on
 #    the command line overrides both (QEMU tests of the fallback). With the GPU, desktop window shadows go off,
 #    as in the kukui port: on the G72 that pass takes ~24 ms and halves the frame rate.
 KV=/mnt/kukui/vendor/lib64
@@ -297,7 +298,8 @@ done
 sudo tee $SV/bin/gbos-gpu.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet (scripts/vendor.sh step 9): GPU (Mesa Panfrost) or CPU (ANGLE on SwiftShader) rendering, per boot.
-#   select: exec_start right after the persistent properties load, before zygote and SurfaceFlinger start
+#   select: exec_start in post-fs-data, right after the persistent properties load, before zygote and
+#           SurfaceFlinger (class core, started in "on boot") start
 #   watch:  started by select when the GPU is on; falls back to the CPU if the GPU doesn't work
 M=/mnt/gbos_logs; MODE=$1
 mounted() { grep -q " $M " /proc/mounts; }
@@ -319,6 +321,11 @@ if [ "$MODE" = select ]; then
   [ -n "$mode" ] || { mode=$(cfg gpu); src=gbos.cfg; }
   [ -n "$mode" ] || { [ "$(getprop ro.boot.gbos.target)" = duet ] && mode=auto || mode=off; src="default for $(getprop ro.boot.gbos.target)"; }
   log "gpu=$mode ($src), build $ID"
+  # auto only tries Mesa on a bound Panfrost GPU: none under QEMU, or on a Duet whose Panfrost didn't probe
+  gpudev=$(for r in /sys/class/drm/renderD*; do readlink $r/device/driver; done 2>/dev/null | grep -c panfrost)
+  if [ "$mode" = auto ] && [ "$gpudev" = 0 ]; then
+    mode=off; log "no render node driven by panfrost ($(ls /sys/class/drm | tr '\n' ' ')): CPU rendering"
+  fi
   if [ "$mode" = auto ] && [ -s $S/gpu-failed ]; then
     if [ "$(head -n 1 $S/gpu-failed)" = "$ID" ]; then
       mode=off; log "the GPU failed before with this build ($(sed -n 2p $S/gpu-failed)): CPU rendering"
@@ -382,8 +389,10 @@ service vendor.gbos-gpu-watch /vendor/bin/gbos-gpu.sh watch
     oneshot
     seclabel u:r:su:s0
 
-# after the system's own load_persist_props_action (vendor .rc files are parsed after init.rc), before zygote-start
-on load_persist_props_action
+# init.rc's post-fs-data runs load_persist_props itself (its load_persist_props_action is only queued, and runs
+# after "boot", i.e. after SurfaceFlinger has started). Vendor .rc files are parsed after init.rc, so this runs
+# after that load and before zygote-start and boot.
+on post-fs-data
     exec_start vendor.gbos-gpu
 EOF
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos-gpu.rc

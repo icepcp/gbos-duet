@@ -567,6 +567,10 @@ ARMv8.0. Code compiled under QEMU would therefore run on the Duet as well.
   A full repack takes 93 s; a vendor-only change takes seconds. Before, every build rewrote all 5.7 GB.
 - `build/out/usb/state.txt` (the partition table, the metadata and gbos\_logs hashes, and the system, system\_ext
   and product fingerprints) must match the saved boot's copy, or `run_qemu.sh` boots cold and prints the diff.
+- **Measured (08:33, Dec 6):** a warm `GUEST=usb` boot of a rebuilt image (new vendor) on the saved first boot
+  reaches `boot_completed` at 362 s of guest uptime, against 1,368 s for the cold boot that seeded it.
+  `boot_progress_start` 59 s, `system_run` 112 s, `pms_ready` 141 s, `ams_ready` 195 s, `enable_screen` 254 s,
+  boot animation stopped 344 s. The clean shutdown before the save took 10 s.
 - The tested 06:48 image is archived as `build/out/archive/gbos-duet-usb-20261206-0648.img` (sha256 of the raw
   image `4b7017a0c0853a5c...`). Its saved first boot doesn't fit the new 7 GiB super layout, so a new cold boot
   seeds the warm state.
@@ -613,12 +617,17 @@ find an OpenGL ES implementation". Nothing clears the property. So the read-only
 (`ro.hardware.egl=angle` from the command line) and Mesa is only ever the persist override.
 
 **`gbos-gpu` (vendor.sh step 9):**
-- `select` runs as `exec_start` in `on load_persist_props_action` (vendor .rc files are parsed after init.rc, so
-  after the system's own action and before `zygote-start`; zygote preloads GL). It waits for
-  `ro.persistent_properties.ready` (loading is asynchronous: a stored value would otherwise overwrite ours).
-  Choice: `androidboot.gbos.gpu` on the command line, else `gpu=` in `GBOS-LOGS/gbos.cfg`, else `auto` on the
-  Duet and `off` under QEMU. `auto` respects `gpu-failed` (first line: a hash of `/proc/version`, the script and
-  libgallium), so a new image tries again.
+- `select` runs as `exec_start` in `on post-fs-data`. **Not** in `on load_persist_props_action`, as first built:
+  in this init.rc, `post-fs-data` calls `load_persist_props` itself and only *queues* `load_persist_props_action`,
+  so that action runs after `boot`. The first QEMU test showed it: `class_start core` (in `on boot`) started
+  SurfaceFlinger at 44.6 s with ANGLE, and the selection ran at 66.7 s. Vendor .rc files are parsed after
+  init.rc, so a vendor `on post-fs-data` runs after that load and before `zygote-start` (zygote preloads GL) and
+  `boot`. It still waits for `ro.persistent_properties.ready`.
+  Choice: `androidboot.gbos.gpu` on the command line, else `gpu=` in `GBOS-LOGS/gbos.cfg`, else `auto`. `auto`
+  tries Mesa only when a render node is driven by `panfrost` (`/sys/class/drm/renderD*/device/driver`): never
+  under QEMU (whose `GUEST=usb` command line also says `target=duet`), nor on a Duet whose Panfrost didn't probe.
+  `auto` also respects `gpu-failed` (first line: a hash of `/proc/version`, the script and libgallium), so a new
+  image tries again. `on` skips both checks (QEMU tests of the fallback).
 - `watch` (only with the GPU): success when SurfaceFlinger's `renderer  :` line names Mali/Panfrost (the line
   under ANGLE reads `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device ...))`, version `OpenGL ES 3.1 (ANGLE 2.1...)`).
   Fallback when libEGL logs a Mesa `load_driver` error or "couldn't find an OpenGL ES implementation",
