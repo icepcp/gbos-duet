@@ -570,3 +570,66 @@ ARMv8.0. Code compiled under QEMU would therefore run on the Duet as well.
 - The tested 06:48 image is archived as `build/out/archive/gbos-duet-usb-20261206-0648.img` (sha256 of the raw
   image `4b7017a0c0853a5c...`). Its saved first boot doesn't fit the new 7 GiB super layout, so a new cold boot
   seeds the warm state.
+
+## GPU: Mesa Panfrost from the kukui port, with a per-boot fallback (2026-12-06)
+
+The user asked for GPU support in the next image. QEMU has no Mali, so only the Duet can test it; the design
+makes a failed attempt cost nothing but a few seconds of black screen.
+
+**Kernel side (already there):** `DRM_PANFROST=y`, 6.12's `panfrost_drv.c` has `mediatek,mt8183b-mali` (supply
+`mali`, power domains core0–2), and the krane DTB's `gpu@13040000` has its clock, three power domains, OPP table
+and `mali-supply`. `MTK_SCPSYS_PM_DOMAINS`, `COMMON_CLK_MT8183_MFGCFG`, `REGULATOR_MT6358`, `PM_DEVFREQ` are in.
+
+**Userspace, from the kukui LineageOS port's v7 release** (`lineage-23.2-kukui-20261113o.zip`, sha256
+`09422400…`, Apache-2.0; Mesa is MIT). Its disk image's GPT partition 3 is a super whose `vendor` is EROFS
+(sha256 `0af521ee…`). Their vendor has Mesa 25.3: `lib64/egl/lib{EGL,GLESv1_CM,GLESv2}_mesa.so`,
+`lib64/libgallium_dri.so` (18 MB), `lib64/hw/vulkan.panfrost.so`, plus their own minigbm ("upstream") gralloc.
+- **Dependencies:** `libEGL_mesa.so` needs libdrm, liblog, libcutils, libc++, libnativewindow, libsync,
+  libhardware, **libui**, libgallium_dri. `libui` isn't LLNDK, but both their vendor and ours ship a vendor copy.
+- **symcheck.py** against *our* `vendor/lib64` + the LLNDK libraries only (`system/etc/llndk.libraries.txt`,
+  bionic from `system/lib64/bootstrap`), as the sphal namespace sees them: every symbol of all three EGL/GLES
+  libraries and libgallium resolves. Our libdrm covers Mesa's needs (no libdrm swap, which would touch minigbm and
+  drm\_hwcomposer). The only leftovers are the dynamic linker's own (`ld-android.so`, `__loader_shared_globals`,
+  `android_get_exported_namespace`), which exist at runtime.
+- **ISA:** `isa_scan.sh` finds LSE atomics (`casal`, `ldaddal`, `swpal`, `casalb`) and `paciasp` (a hint, a NOP on
+  ARMv8.0). `unguarded.sh` finds none outside the outline-atomics `cbz w16` guard: safe on the Duet's ARMv8.0
+  cores. Their build says `TARGET_ARCH_VARIANT := armv8-a`, `TARGET_CPU_VARIANT := generic`.
+- **Gralloc:** Mesa reads buffer layouts through libui's `GraphicBufferMapper` ("Using IMapper %d API"), so through
+  whatever mapper the system has: ours is minigbm, allocating dumb buffers on mediatek-drm's `card0` like their
+  minigbm "generic". Their fallback paths (gralloc0 CrOS perform, libdrm `gralloc_handle`) are also built in.
+- **Their settings** (`init.kukui.rc`, `vendor/build.prop`): `ro.hardware.egl=mesa`, `ro.hardware.vulkan=panfrost`
+  with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, `debug.renderengine.backend=skiaglthreaded` (compositor on GLES),
+  `debug.hwui.renderer=skiagl`, `persist.wm.debug.desktop_use_window_shadows=false` (the shadow pass takes ~24 ms
+  on the G72, so a 60 Hz panel runs at ~30 fps), `debug.hwui.gl_prerotation` (needs their HWUI patch: not taken).
+  No `ro.opengles.version`.
+- **Taken:** only the GLES driver (the four files). Vulkan stays SwiftShader (`pastel`), RenderEngine and HWUI were
+  already on GL, drm\_hwcomposer stays on the client backend. Window shadows off when the GPU is on.
+
+**Selection: `persist.graphics.egl`.** frameworks/native `opengl/libs/EGL/Loader.cpp` (main) tries
+`persist.graphics.egl` before `ro.hardware.egl` and `ro.board.platform` (our `libEGL.so` has the string). If the
+driver named by the first set property fails to load, it does **not** try the next one ("Abort regardless of
+whether subsequent properties are set"), finds no `libEGL.so` in `/vendor/lib64/egl`, and aborts with "couldn't
+find an OpenGL ES implementation". Nothing clears the property. So the read-only default stays ANGLE
+(`ro.hardware.egl=angle` from the command line) and Mesa is only ever the persist override.
+
+**`gbos-gpu` (vendor.sh step 9):**
+- `select` runs as `exec_start` in `on load_persist_props_action` (vendor .rc files are parsed after init.rc, so
+  after the system's own action and before `zygote-start`; zygote preloads GL). It waits for
+  `ro.persistent_properties.ready` (loading is asynchronous: a stored value would otherwise overwrite ours).
+  Choice: `androidboot.gbos.gpu` on the command line, else `gpu=` in `GBOS-LOGS/gbos.cfg`, else `auto` on the
+  Duet and `off` under QEMU. `auto` respects `gpu-failed` (first line: a hash of `/proc/version`, the script and
+  libgallium), so a new image tries again.
+- `watch` (only with the GPU): success when SurfaceFlinger's `renderer  :` line names Mali/Panfrost (the line
+  under ANGLE reads `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device ...))`, version `OpenGL ES 3.1 (ANGLE 2.1...)`).
+  Fallback when libEGL logs a Mesa `load_driver` error or "couldn't find an OpenGL ES implementation",
+  SurfaceFlinger restarts twice, the renderer isn't the Mali, there's no renderer line after 120 s of
+  SurfaceFlinger running, or dmesg has 3 panfrost faults/timeouts before success (10 after). Fallback: write
+  `gpu-failed`, clear the properties, log to `gpu.txt`, `stop; start` (toolbox: zygote, SurfaceFlinger,
+  audioserver; no reboot, which on a Duet means the developer screen and then ChromeOS).
+- Neither SurfaceFlinger nor zygote can reboot the device: both have `critical window=${zygote.critical_window.minute:-off}`
+  and the property is unset.
+- **Blind spot:** a Mali that reports itself and draws nothing (wrong buffer import) passes as success. The escape
+  hatch is `gpu=off` in `gbos.cfg`, editable from ChromeOS's Files app.
+
+**GLES version:** `ro.opengles.version` came from `androidboot.opengles.version=196610` (3.2), but ANGLE on
+SwiftShader reports ES 3.1 and Panfrost on the G72 does 3.1. `cmdline-duet.txt` now says `196609`.

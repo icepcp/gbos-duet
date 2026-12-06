@@ -46,6 +46,11 @@ fetch() {
       7ac5eabe5775b8e031c2fd8c74476c8fd56a87d974d4d038aa32b58f542030b1
   get "${LF%/ath10k/*}/qca/nvm_00440302_i2s_eu.bin?id=$LFC" $Q/nvm_00440302_i2s_eu.bin sha256sum \
       5f2e8de99f74029834440d8a481c0806bb845e2eadbd5cec04433bf4ee29b1ec
+  # The kukui LineageOS port's v7 release (Apache-2.0; Mesa is MIT): its vendor has Mesa 25.3 Panfrost for the
+  # Duet's Mali-G72, built armv8-a generic for API 36. vendor.sh takes the GLES driver from it. 1.1 GB.
+  mkdir -p $D/kukui
+  [ -s $D/kukui/vendor.img ] || get https://github.com/alpha-liu-01/android_device_google_kukui/releases/download/lineage23-v7/lineage-23.2-kukui-20261113o.zip \
+      $D/kukui/lineage-23.2-kukui-20261113o.zip sha256sum 09422400a1a37a6baf6598fe985ca3b55e1a42e8b7a0b06e616b5c8dbba92d26
 }
 
 unpack() {
@@ -63,6 +68,14 @@ unpack() {
     dd if=$E/vendor.img of=$E/super/vendor.img bs=512 skip=$a count=$((b-a+1)) status=none
   fi
   [ -s $E/ramdisk.cpio ] || lz4 -dc $E/ramdisk.img > $E/ramdisk.cpio
+  # kukui: a whole-disk image (11 GB unzipped) whose GPT partition "super" (3) holds an EROFS vendor; keep only that
+  if [ ! -s kukui/vendor.img ]; then
+    (cd kukui && unzip -q -o lineage-23.2-kukui-20261113o.zip)
+    s=$(sgdisk -i 3 kukui/lineage-23.2-kukui-20261113o.img | awk '/First sector/{print $3}')
+    python3 -I $L kukui/lineage-23.2-kukui-20261113o.img $((s*512)) kukui vendor >/dev/null
+    rm -f kukui/lineage-23.2-kukui-20261113o.img
+  fi
+  echo "0af521ee063cd9490ebd8e6b93b697ac31b8192215898236c1ed5c8a07b34bce  kukui/vendor.img" | sha256sum -c --quiet
   if [ ! -s cf/vendor_a.img ]; then
     (cd cf && unzip -q -o $CF_ZIP super.img && simg2img super.img super.raw && rm super.img)
     python3 -I $L cf/super.raw 0 cf vendor_a >/dev/null && rm cf/super.raw
@@ -80,6 +93,7 @@ mounts() {
   for p in system_a system_ext_a product_a vendor_a; do mnt $D/super/$p.img /mnt/gb/$p; done        # EROFS
   for p in system system_ext product vendor; do mnt $E/super/$p.img /mnt/emu/$p noload; done     # ext4
   mnt $D/cf/vendor_a.img /mnt/cf/vendor                                                            # EROFS
+  mnt $D/kukui/vendor.img /mnt/kukui/vendor                                                        # EROFS
   apex_payload /mnt/cf/vendor/apex/com.google.cf.vulkan.apex $D/cf/vk_apex
   mnt $D/cf/vk_apex/apex_payload.img /mnt/cf/vk noload
   apex_payload /mnt/emu/system/system/apex/com.android.runtime.apex $D/emu/rt_apex

@@ -32,7 +32,8 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
   - **Attempt 4 (Dec 6, image of Dec 5 17:51): Googlebook's setup wizard on the Duet, usable.** Touchscreen,
     Wi-Fi, volume and power keys work. Since then, every boot's kernel log and logcat are saved on the stick
     (partition `GBOS-LOGS`, readable from ChromeOS), and `dlkm_loader` no longer runs under our kernel.
-- **Not done:** Panfrost/Mesa (graphics are SwiftShader for now), audio and sensors HALs, suspend, install to eMMC.
+- **Not done:** audio and sensors HALs, suspend, install to eMMC. The GPU (Mesa Panfrost, with a fallback to
+  SwiftShader) is in the boot 5 image, untested on hardware.
   SELinux is still permissive.
 
 ## Key findings
@@ -108,6 +109,7 @@ All work lives on an Azure ARM64 VM (Ubuntu 22.04, Neoverse-N1, 31 GB RAM, about
 | Dell mica recovery 16471258 | [dl.google.com](https://dl.google.com/device/recovery/mica-user/16471258/recovery.zip) | cb68dd6d…a645d7 |
 | Emulator Desktop API 37.1 arm64 r01 | [dl.google.com](https://dl.google.com/android/repository/sys-img/android-desktop/arm64-v8a-37.1_r01.zip) | sha1 146d3b4b…10b89 |
 | Cuttlefish arm64 16373615 | [ci.android.com](https://ci.android.com/builds/submitted/16373615/aosp_cf_arm64_only_phone-userdebug/latest/aosp_cf_arm64_only_phone-img-16373615.zip) | 051caf80…c85c18 |
+| kukui LineageOS port v7 (Mesa Panfrost source) | [github.com](https://github.com/alpha-liu-01/android_device_google_kukui/releases/download/lineage23-v7/lineage-23.2-kukui-20261113o.zip) | 09422400…a92d26 (its vendor.img: 0af521ee…34bce) |
 | HP quartz recovery 16560795 | [dl.google.com](https://dl.google.com/device/recovery/quartz-user/16560795/recovery.zip) | (compared only, raw deleted) |
 
 `scripts/sources.sh` installs the packages, downloads and checks the images, unpacks them and mounts them. The loop mounts under `/mnt/gb`, `/mnt/emu` and `/mnt/cf` don't survive a reboot: run `scripts/sources.sh mount` before re-running the build.
@@ -127,6 +129,11 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
      "Inspecting the guest".
    - `dlkm_loader` and the zram modprobe from `init.ranchu.rc` only for `androidboot.gbos.target=qemu`: they load
      the emulator kernel's modules, which fail under ours.
+   - **GPU (Dec 6):** the kukui port's Mesa 25.3 Panfrost GLES driver (`/mnt/kukui/vendor`, from `sources.sh`) in
+     `/vendor/lib64/egl` and `libgallium_dri.so`. `gbos-gpu` picks it per boot through `persist.graphics.egl`
+     (`ro.hardware.egl` stays `angle`) and falls back to the CPU on its own; `gpu.txt` per boot, `gbos.cfg` and
+     `gpu-failed` on `GBOS-LOGS`. Default `auto` on the Duet, `off` under QEMU; `EXTRA_CMDLINE=androidboot.gbos.gpu=on`
+     forces it on (QEMU fallback tests). Details: FINDINGS, "GPU: Mesa Panfrost".
    - Real-hardware pieces, which are inert under QEMU:
      - The Ethernet feature, so EthernetService does DHCP.
      - Wi-Fi and Bluetooth firmware (the BT NVM under the name the DTS asks for), and our kernel's modules in

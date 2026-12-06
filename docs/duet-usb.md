@@ -130,6 +130,14 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
+  - `gpu.txt`: whether this boot draws with the GPU or the CPU, and why. After a GPU fallback it has the reason,
+    the kernel's GPU lines and SurfaceFlinger's log.
+- **Settings and markers** next to the boot folders:
+  - `gbos.cfg`: settings read at every boot. Today one: `gpu`, as `auto` (the default: the Mali GPU, falling back
+    to the CPU if it fails), `on` (the GPU even after a failure) or `off` (the CPU). The file starts with
+    `#gpu=off`: delete the `#` to turn the GPU off.
+  - `gpu-failed`: written when the GPU failed. Later boots of the same image then draw with the CPU straight
+    away. A new image tries the GPU again; deleting the file does too.
 - **What can be missing:** the logs are written to the stick every 15 seconds, so after a hang or a power-off the
   last few seconds may be missing. A boot that dies before Android starts (a kernel panic) leaves no folder:
   the log script below reads that from memory instead.
@@ -137,6 +145,10 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   `logcat.txt`.
 
 ## If it doesn't come up
+
+**Black or frozen screen after the GPU update** (Dec 6 images on): if the screen stays black or frozen for more
+than about 3 minutes, hold power for 10 s, start ChromeOS, open **Files › GBOS-LOGS › gbos.cfg**, delete the `#`
+in front of `gpu=off`, save, and boot the stick again. It then draws with the CPU. Send that first boot's folder.
 
 **"No bootable system found" (or similar) right after Ctrl+U:** the firmware didn't accept anything on the stick.
 1. Check the stick as in step 2: five partitions, starting with `KERN-A`. No partition table usually means the
