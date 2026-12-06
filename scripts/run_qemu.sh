@@ -36,7 +36,7 @@ if [ "${GUEST:-}" = usb ]; then
   fi
   DRIVE="-drive if=none,id=d0,file=$OV,format=qcow2,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
 fi
-rm -f $O/serial.sock $O/mon.sock
+rm -f $O/serial.sock $O/mon.sock $O/clean-stop
 exec qemu-system-aarch64 -M virt,gic-version=3 -accel tcg,thread=multi -cpu ${CPU:-cortex-a72} -smp ${SMP:-$(nproc)} -m ${MEM:-4096} \
   -kernel $KERNEL -initrd $INITRD -append "$CMD" $DRIVE \
   -device virtio-gpu-pci,xres=1280,yres=800,edid=on -device virtio-keyboard-pci -device virtio-tablet-pci \

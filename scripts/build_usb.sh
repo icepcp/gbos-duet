@@ -98,6 +98,9 @@ dd if=$W/logs.img of=$IMG bs=1M seek=$(( $(st 6)/2048 )) conv=notrunc,sparse sta
 { sgdisk -p $IMG | sed -n '/^Number/,$p'
   echo "metadata $(sha256sum < $W/metadata.img | cut -c1-64)"; echo "gbos_logs $(sha256sum < $W/logs.img | cut -c1-64)"
   for p in system system_ext product; do echo "$p $(cat $B/parts/$p.manifest 2>/dev/null || echo unknown)"; done
+  # how /data and /metadata are mounted and encrypted (vendor fstab and the first-stage one in the ramdisk)
+  echo "fstab $(sudo grep -hE '[[:space:]]/(data|metadata)[[:space:]]' $B/stage/vendor/etc/fstab.* $B/rd/first_stage_ramdisk/fstab.* |
+    sha256sum | cut -c1-64)"
 } > $W/state.txt
 rm -f $W/super.img $W/metadata.img $W/logs.img
 # userdata must carry an ext4 superblock, as on the QEMU disk. Android then formats it inside dm-default-key on first
