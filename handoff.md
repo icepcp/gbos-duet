@@ -334,6 +334,46 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   with a tombstone-style backtrace on the console, about 6 s in on the Duet (the user's photo). The `modprobe zram.ko`
   next to it failed the same way (zram is built in). Both now run only for `androidboot.gbos.target=qemu`.
 
+## Iteration speed: proposals (Dec 6)
+
+Measured: vendor + repack + image take about 4 minutes on the build host. A QEMU first boot takes about 23 minutes.
+The user downloads a 2.2 GB `.zst` and writes 14 GiB to the stick. super is 5.7 GB of ext4 (product 3.6 GB,
+system 1.5 GB, system\_ext 352 MB, vendor 242 MB). As EROFS the same content is much smaller: mica's own EROFS
+product is 1.9 GB, system 1.0 GB.
+
+**Build, flash, test loop:**
+1. **`gbos.cfg` and hooks on the FAT partition** (gbOS86's `gbos.cfg` + `deploy_stick.sh` idea). Boot options,
+   mixer routes, module options, props and small scripts change from ChromeOS's Files app with no reflash. Most
+   hardware experiments (audio routes, BT, sensors probing) fit this. Planned for boot 5.
+2. **Write only what changed.** Typical changes are the kernel (KERN-A, 20 MB) and vendor (242 MB). With vendor on
+   its own GPT partition instead of inside super, a `duet-flash.sh` run from ChromeOS writes just those two:
+   about 100 MB to download instead of 2.2 GB, under 300 MB to write instead of 14 GiB. **Architectural**, so it
+   needs the user's go-ahead: first-stage mount then mixes a physical vendor with logical system partitions,
+   which Android supports.
+3. **EROFS (lz4hc) for system, system\_ext, product and vendor:** super goes from about 5.7 GB to about 3 GB, so
+   less to download, write and read from the stick at boot. The kernel already has `EROFS_FS_ZIP`.
+4. **Flash from the Duet itself:** download in ChromeOS and write the stick from VT2, with no second computer. It
+   needs a decompressor that ChromeOS has (check `zstd`, `xz`, `gzip`).
+5. **QEMU test tiers:** a 2-minute smoke boot (init, our services, the log partition) for vendor-script changes;
+   the 23-minute full boot only for framework or data-path changes.
+6. **`scripts/triage.py`:** turns a `GBOS-LOGS` boot folder into a de-duplicated error list and diffs it against
+   the last boot's, so COMPAT.md updates take minutes.
+7. **Archive every hardware-tested image**, so a known-good fallback always exists.
+
+**The Duet's boot time** (measure on boot 5 first):
+1. Boot 5's `boot_progress` events, `ro.boottime.*` and kernel timestamps give where the time goes.
+2. EROFS: less I/O from the stick, which is the slowest part of a live USB.
+3. Ship the first boot pre-done: run it under QEMU, then put the resulting userdata and metadata pair in the
+   image, as `save_data.sh` does for QEMU. That skips app compilation and first-boot setup on the Duet. **Risk:**
+   the metadata-encryption key is wrapped by software KeyMint; whether that blob is portable between QEMU and
+   the Duet needs checking.
+4. Console: `loglevel=7` prints thousands of lines on the 1920x1200 framebuffer console before Android starts.
+   With `GBOS-LOGS` keeping dmesg, the console can go quiet if the timestamps show it costs seconds.
+5. CPU governor `performance` until boot completes, as gbOS86 does.
+6. GPU (Panfrost + Mesa): the biggest speed-up for everything after boot.
+7. The developer screen's 30 s wait only goes with GBB flags (write protection off). That's the user's call;
+   not proposed.
+
 ## Sources
 
 - [skylartaylor/gbos-vm](https://github.com/skylartaylor/gbos-vm): Googlebook on QEMU/Apple Silicon. It's the model for the Cuttlefish vendor and image tooling.
@@ -341,6 +381,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [danbyumagic/gbrunch](https://github.com/danbyumagic/gbrunch): x86 port. Its REPORT.md documents the recovery catalog.
 - [Google recovery catalog](https://dl.google.com/dl/edgedl/device/recovery/production_recovery.json): lists all five Googlebook images.
 - [Android Desktop system-image catalog](https://dl.google.com/android/repository/sys-img/android-desktop/sys-img2-3.xml): lists the API 37.1 arm64 image.
+- [gbOS86 / gbos-x86](https://github.com/linuxkid473/gbos-x86) ([site](https://gbos86.com/)): Googlebook OS on Intel laptops. Its boot-time hardware detection (`usb/hwdetect.sh`: modalias coldplug, per-boot `hwdetect.txt`), its `gbos.cfg` boot options on the stick's FAT volume, and its stick deploy tool are the models for `hwcheck`, `gbos.cfg` and the loop proposals above. A local reference copy goes in `src/gbos-x86` (gitignored).
 - [AOSP test keys](https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security/): platform, testkey, shared, media, networkstack.
 - [alpha-liu-01/android_device_google_kukui](https://github.com/alpha-liu-01/android_device_google_kukui): LineageOS 23.2 for kukui (Krane tested). Source of patches 0002/0003, the touch IDC, keyboard and Bluetooth findings; see `notes/FINDINGS.md`, "Other Duet projects".
 - [postmarketOS: google-krane](https://wiki.postmarketos.org/wiki/Lenovo_IdeaPad_Duet_Chromebook_(google-krane)) and [pmaports MR 6358](https://gitlab.postmarketos.org/postmarketOS/pmaports/-/merge_requests/6358): mainline status on krane; patch 0001 (external display).
