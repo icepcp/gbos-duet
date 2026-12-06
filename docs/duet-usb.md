@@ -57,6 +57,19 @@ verification back on: that wipes the Duet back to stock ChromeOS.
 partition table, and the Duet says it found no bootable system. Decompress while writing, to the whole stick
 (`/dev/sdX`, not a partition like `/dev/sdX1`). **Double-check the device name.**
 
+From the Duet itself, in ChromeOS's console (VT2, see above; this is how the user writes it), with the stick and a
+USB keyboard on a USB-C hub:
+
+```
+cd ~/Downloads
+scp <you>@<build-host>:gbos-duet/build/out/gbos-duet-usb.img.zst .
+sha256sum gbos-duet-usb.img.zst          # compare with the sha256 given with the build
+lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. mmcblk0 is ChromeOS itself: never write there
+sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's GBOS-LOGS partition by itself
+zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
+lsblk /dev/sda                           # six partitions, sda1 to sda6
+```
+
 Linux:
 
 ```

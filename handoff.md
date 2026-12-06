@@ -363,15 +363,20 @@ product is 1.9 GB, system 1.0 GB.
 1. **`gbos.cfg` and hooks on the FAT partition** (gbOS86's `gbos.cfg` + `deploy_stick.sh` idea). Boot options,
    mixer routes, module options, props and small scripts change from ChromeOS's Files app with no reflash. Most
    hardware experiments (audio routes, BT, sensors probing) fit this. Planned for boot 5.
-2. **Write only what changed.** Typical changes are the kernel (KERN-A, 20 MB) and vendor (242 MB). With vendor on
-   its own GPT partition instead of inside super, a `duet-flash.sh` run from ChromeOS writes just those two:
-   about 100 MB to download instead of 2.2 GB, under 300 MB to write instead of 14 GiB. **Architectural**, so it
-   needs the user's go-ahead: first-stage mount then mixes a physical vendor with logical system partitions,
-   which Android supports.
+2. **Write only what changed: block deltas (next, after boot 5).** The image is now reproducible (fixed super
+   size, mkfs ids, GPT GUIDs and FIT timestamp; see "Duet live USB" step 6), so two builds differ only in the MiB
+   blocks that really changed: KERN-A and the parts of super holding a changed partition, plus super's LP
+   metadata. `mkdelta` on the build host would list those blocks and pack them (gzip, which ChromeOS has); a
+   `duet-update.sh` in VT2 would check that the stick holds the expected base build, then `dd` each block in
+   place. For a vendor or kernel change that's tens of MB to copy and a few hundred MB to write, instead of 2.2 GB
+   and 14 GiB, and the stick's `/data` (setup, Wi-Fi) survives, as after an OTA. A wipe (zeroing metadata, which
+   makes Android format userdata again) stays an option. This replaces the earlier idea of moving vendor out of
+   super onto its own GPT partition, which needed an architectural change. Boot 5 needs one full write, because
+   its layout is new.
 3. **EROFS (lz4hc) for system, system\_ext, product and vendor:** super goes from about 5.7 GB to about 3 GB, so
-   less to download, write and read from the stick at boot. The kernel already has `EROFS_FS_ZIP`.
-4. **Flash from the Duet itself:** download in ChromeOS and write the stick from VT2, with no second computer. It
-   needs a decompressor that ChromeOS has (check `zstd`, `xz`, `gzip`).
+   less to copy and write for a full image. Lower priority now that deltas cover the common case.
+4. **Flash from the Duet itself:** that's already how the user writes the stick (ChromeOS VT2, `dd`, image copied
+   over with scp; `docs/duet-usb.md`). They have a USB keyboard and a USB-C hub (PD, HDMI, USB).
 5. **QEMU test tiers (done, Dec 6):** a cold boot is about 1,370 s, of which about 1,100 s is first-boot
    compilation: odrefresh builds the boot image for 340 s, and dexopt verifies every app for 760 s. Warm boots
    (`WARM=1`, see "Duet live USB" step 7) skip both. Tiers: *smoke* (stop as soon as the change shows, often

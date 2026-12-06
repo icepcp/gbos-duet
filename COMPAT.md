@@ -52,18 +52,18 @@ Status words:
 | 12 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
 | 13 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
 | 14 | **Wi-Fi** | **Works** (boot 4) | Connected in setup on a first boot | Watch for the first-boot SDIO timeout the kukui port saw |
-| 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | Pen untested (#20) |
+| 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | – |
 | 16 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
-| 17 | **USB-C devices** (hub, Ethernet, storage) | The stick **Works**; the rest **Untested** | | Plug in what you have |
-| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | Needs a USB-C to HDMI adapter |
+| 17 | **USB-C devices** (hub, Ethernet, storage) | The stick **Works**; the rest **Untested** | | Boot 5, through the user's hub (PD, HDMI, USB): the USB keyboard in Android, charging through the hub |
+| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | Boot 5: a monitor on the hub's HDMI port |
 | 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
-| 20 | **USI pen** | **Untested** | Same Goodix device as touch | If you have a USI pen |
-| 21 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
-| 22 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
-| 23 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL | After the eMMC install |
-| 24 | **The Duet's boot time** | **Low priority** (user, Dec 6) | The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
+| 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
+| 21 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
+| 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL | After the eMMC install |
+| 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
+| – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
 
 ## Errors and warnings in the logs
 
@@ -78,7 +78,7 @@ list comes from boot 5's logs.
 | `ueventd: Failed to symlink /dev/block/mmcblk0p10 ... by-name/reserved` | **Expected** | ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; Android never uses the eMMC |
 | `Checkpoint: No magic`, `vdc ... restoreCheckpoint ... No magic`, `vdc call failed with error code: 25` | **Expected** | userdata has `checkpoint=block`; no update is pending, so there's nothing to roll back |
 | `keystore2 generateKey returned service specific error: -67` | **Expected** | KeyMint `ROLLBACK_RESISTANCE_UNAVAILABLE`: vold asks for rollback resistance first, then retries without. Software KeyMint, as on any device without a secure element (the Duet's cr50 runs ChromeOS-only firmware) |
-| `vold: Error getting bootctrl v1.0 module` | Open: feature #23 | No boot-control HAL |
+| `vold: Error getting bootctrl v1.0 module` | Open: feature #22 | No boot-control HAL |
 | `Unable to set property 'ro.boottime.init.fsck.data'`, `Could not load single persistent property file`, `logd: Cannot read /data/misc/logd/event-log-tags` | **Expected**, first boot only | userdata freshly formatted. Check they're gone on a second boot |
 | `selinux: setxattr failed: /cache: Read-only file system` | Open (low): feature #12 | `restorecon` on a read-only root directory |
 | `cutils-trace: Error opening trace file: Permission denied` | Open (low) | A process tries to trace before init opens tracefs to it; who it is isn't known yet |
@@ -124,12 +124,28 @@ This boot also gives the baseline boot time.
 5. **Power button:** a short press turns the screen off and on; a long press opens the power menu.
 6. **Setup:** how far does it get (Wi-Fi, Google sign-in, Play)? Where does it stop?
 7. **Timing:** the time from choosing the USB boot to the setup screen (the logs have the rest).
-8. **Optional:** a USB-C hub, HDMI adapter, Bluetooth device or USI pen, if you have them.
+8. **Your USB-C hub** (PD, HDMI, USB), once the setup screen is up:
+   - **USB keyboard** on the hub: does typing work in Android, e.g. in the Wi-Fi password field?
+   - **Charger** on the hub's PD port: does the battery icon switch to charging?
+   - **Monitor** on the hub's HDMI port: does anything appear on it (a mirror or a second screen)? Unplug it
+     again before the other tests if the Duet's own screen misbehaves.
+9. **A Bluetooth device:** if Bluetooth turns on and lists devices, pair a mouse, keyboard or headphones.
+   Headphones also test Android's audio path.
 
 **Checklist:**
-1. On a computer: download `gbos-duet-usb.img.zst` and check its sha256 (given with the build). Write it with
-   `zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`. Check that
-   `sudo sgdisk -p /dev/sdX` lists six partitions.
+1. On the Duet, in ChromeOS's console (VT2, logged in as `chronos`), with the stick and the USB keyboard on the
+   hub:
+   ```
+   cd ~/Downloads
+   scp <you>@<build-host>:gbos-duet/build/out/gbos-duet-usb.img.zst .
+   sha256sum gbos-duet-usb.img.zst          # must match the sha256 given with the build
+   lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
+   sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
+   zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
+   lsblk /dev/sda                           # six partitions, sda1 to sda6
+   ```
+   Use whichever decompress step worked for you last time if `zstd` isn't there. The image is new from the
+   partition table up (super grew to 7 GiB), so it's a full write this once.
 2. On the Duet: power on and choose **Boot from external disk** in the developer screen's menu (volume keys
    move, power selects).
 3. Do the secondary tests.
@@ -143,8 +159,8 @@ This boot also gives the baseline boot time.
   never touched).
 - **Then look in Files › GBOS-LOGS.**
   - If a `boot-*` folder exists, Android started: send it.
-  - If there's none, the kernel died before Android. The kernel's own record survives a warm reboot in pstore.
-    Reading it takes `duet-logs.sh` in ChromeOS's developer console (VT2), which needs a USB keyboard. If that
-    isn't possible, a photo of the screen helps.
+  - If there's none, the kernel died before Android. The kernel's own record survives a warm reboot in pstore:
+    run `duet-logs.sh` in VT2 with the USB keyboard (`docs/duet-usb.md`, "If it doesn't come up") and send
+    its `summary.txt`. A photo of the screen also helps.
 - **Going back to the boot 4 image:** the Dec 5 17:51 image wasn't kept. From now on every image is archived on
   the build host.
