@@ -3,8 +3,8 @@
 # GPT disk, 14 GiB by default so it fits any "16 GB" stick (SIZE_MB to change):
 #   1 KERN-A   ChromeOS kernel partition: vboot-signed (developer keys) FIT = lz4 Image + krane DTBs + Android ramdisk
 #   2 vbmeta   3 super   4 metadata   5 userdata (the rest; an empty ext4 that Android reformats, metadata-encrypted,
-#   on first boot)   6 gbos_logs (FAT32 "GBOS-LOGS", LOGS_MB, default 1 GiB, at the end: every boot's kernel log and
-#   logcat, written by vendor's gbos-logsave and readable from ChromeOS's Files app or any computer)
+#   on first boot)   6 gbos_logs (ext4 "GBOS-LOGS", LOGS_MB, default 1 GiB, at the end: every boot's kernel log and
+#   logcat, written by vendor's gbos-logsave and readable from ChromeOS's Files app or any Linux)
 # depthcharge (developer mode, USB boot enabled) loads KERN-A, picks the DTB whose compatible matches the board
 # (google,krane-sku176 / -sku0), and replaces %U in the command line with KERN-A's partition UUID; init then
 # uses androidboot.boot_part_uuid to find this disk and make /dev/block/by-name/* for its partitions only, so
@@ -22,6 +22,7 @@ IMG=${IMG:-$O/gbos-duet-usb.img}; SIZE_MB=${SIZE_MB:-14336}; LOGS_MB=${LOGS_MB:-
 # already has an older build only needs the MiB blocks that differ (KERN-A and parts of super).
 FIXED_TIME=1767225600; export SOURCE_DATE_EPOCH=$FIXED_TIME   # 2026-01-01 00:00 UTC; mkimage honours it
 U_META=8a6b0c2e-1d4f-4c8a-9e21-6b7d3f0a5c11; U_DATA=3f9e2d71-5b8c-4a06-b3d4-0c1e7f9a2b55
+U_LOGS=5c2e8f14-7a3b-4d69-8e05-2b9c6d1f4a73
 U_DISK=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b3c01; U_PART=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b3c1   # partition N: ${U_PART}N
 rm -rf $W; mkdir -p $W
 DTB=$K/arch/arm64/boot/dts/mediatek
@@ -79,7 +80,7 @@ E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L metadata -U $U_META -E hash_s
 rm -f $IMG; truncate -s ${SIZE_MB}M $IMG
 sgdisk -Z $IMG >/dev/null
 sgdisk -n1:1M:+64M -t1:7f00 -c1:KERN-A -n2:0:+1M -c2:vbmeta -n3:0:+${SS}M -c3:super -n4:0:+16M -c4:metadata \
-  -n5:0:-${LOGS_MB}M -c5:userdata -n6:0:0 -t6:0700 -c6:gbos_logs \
+  -n5:0:-${LOGS_MB}M -c5:userdata -n6:0:0 -t6:8300 -c6:gbos_logs \
   -U $U_DISK $(for i in 1 2 3 4 5 6; do printf -- '-u%s:%s%s ' $i $U_PART $i; done) $IMG >/dev/null
 cgpt add -i 1 -P 15 -T 15 -S 1 $IMG          # bootable: priority 15, marked successful
 st(){ sgdisk -i $1 $IMG | awk '/First sector/{print $3}'; }
@@ -87,15 +88,14 @@ dd if=$W/kpart of=$IMG bs=512 seek=$(st 1) conv=notrunc status=none
 dd if=$E/system.img of=$IMG bs=512 skip=2048 seek=$(st 2) count=2048 conv=notrunc status=none
 dd if=$W/super.img of=$IMG bs=1M seek=$(( $(st 3)/2048 )) conv=notrunc,sparse status=none
 dd if=$W/metadata.img of=$IMG bs=1M seek=$(( $(st 4)/2048 )) conv=notrunc status=none
-# gbos_logs: FAT32 sized to the partition (type "basic data", so ChromeOS, Windows and macOS mount it)
+# gbos_logs: ext4 sized to the partition ("Linux filesystem"; ChromeOS's Files app mounts it). FAT32 until boot 7,
+# but on the Duet's stick nothing Android wrote through the mounted FAT survived (boots 5 and 6), while ext4
+# /metadata kept everything (notes/FINDINGS.md). Root folder owned by uid 1000, chronos in ChromeOS, so the Files
+# app can zip a boot folder in place; on Android, 1000 is system, and the logger writes as root anyway.
 [ $(( $(st 6) % 2048 )) = 0 ] || { echo "gbos_logs doesn't start on a MiB boundary" >&2; exit 1; }
 n6=$(sgdisk -i 6 $IMG | awk '/Partition size/{print $3}'); rm -f $W/logs.img; truncate -s $((n6*512)) $W/logs.img
-mkfs.fat -F 32 -n GBOS-LOGS --invariant $W/logs.img >/dev/null
-# Android's fsck_msdos (BSD) reads FSInfo as two sectors and wants 0x55AA at the end of both, as Windows formats
-# it; dosfstools leaves the second (sector 2, backup 8) blank, and fsck then reports "Invalid signature in fsinfo
-# block" on every check
-[ "$(xxd -s 48 -l 4 -p $W/logs.img)" = 01000600 ] || { echo "FAT32 FSInfo/backup not at 1/6" >&2; exit 1; }
-for sec in 2 8; do printf '\x55\xaa' | dd of=$W/logs.img bs=1 seek=$((sec*512 + 510)) conv=notrunc status=none; done
+E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L GBOS-LOGS -U $U_LOGS -b 4096 -m 0 \
+  -E hash_seed=$U_LOGS,root_owner=1000:1000,nodiscard $W/logs.img
 dd if=$W/logs.img of=$IMG bs=1M seek=$(( $(st 6)/2048 )) conv=notrunc,sparse status=none
 # What a saved QEMU first boot depends on (run_qemu.sh WARM=1): the layout, the filesystems the guest uses in
 # place (metadata, gbos_logs) and the system partitions' content. vendor, system_dlkm and the kernel may change.

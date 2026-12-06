@@ -12,6 +12,13 @@ sudo cp -a /mnt/emu/system_ext $S/system_ext
 sudo cp -a $MP $S/product
 # product: keep emulator SELinux policy (mica's is compiled against a different plat policy)
 sudo rm -rf $S/product/etc/selinux; sudo cp -a /mnt/emu/product/etc/selinux $S/product/etc/selinux
+# product: let setup run without a network. Online, setup checks in with Google as a Dell "mica" on its June factory
+# build, Google answers that an update is required, and setup's update step then has no way past it: the updater
+# finds nothing it can install here (Duet boot 6, COMPAT #26). Offline ("Skip" at the network step), setup skips
+# both the checkin and the update check; Wi-Fi and the Google account are added afterwards in Settings.
+# (mica sets ro.setupwizard.require_network=any, which takes the skip away.)
+sudo sed -i '/^ro\.setupwizard\.require_network=/d' $S/product/etc/build.prop   # (sed -i drops the label: put it back)
+sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/product/etc/build.prop; sudo touch -r $MP/etc/build.prop $S/product/etc/build.prop
 echo "== system_ext: swap AOSP shell for Googlebook shell"
 for a in SystemUI Launcher3QuickStep Settings GoogleSdkSetup; do sudo rm -rf $S/system_ext/priv-app/$a; done
 for a in SystemUITitan SettingsGoogle NexusLauncherRelease SetupWizardDesktopPrebuilt_cl3b ChromePrewarm FauResetPreferences \

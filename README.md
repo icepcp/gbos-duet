@@ -66,7 +66,7 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
    | Step | Script | What it does |
    | --- | --- | --- |
    | 6 | `kernel.sh` | ACK android16-6.12 + `gki_defconfig` + `kernel/duet.config` + `kernel/patches`: MT8183/krane drivers built in, plus virtio for QEMU. Installs the Rust toolchain ACK needs (ashmem is a Rust driver) |
-   | 7 | `build_usb.sh` | 14 GiB live-USB image: vboot-signed FIT kpart (lz4 kernel, krane DTBs, ramdisk) + super, metadata, userdata, and a FAT32 log partition. Fixed layout and reproducible filesystems. Stops first if `dtcheck.py` finds a krane device with no driver in the kernel |
+   | 7 | `build_usb.sh` | 14 GiB live-USB image: vboot-signed FIT kpart (lz4 kernel, krane DTBs, ramdisk) + super, metadata, userdata, and an ext4 log partition. Fixed layout and reproducible filesystems. Stops first if `dtcheck.py` finds a krane device with no driver in the kernel |
    | 8 | `run_qemu.sh` with `GUEST=usb` | Boots that image file under QEMU the way the Duet would (Duet command line, disk on SCSI, found by partition UUID). `WARM=1` starts from a saved first boot (`qemu_warm_save.sh`) and skips about 18 minutes of first-boot compilation |
 
 4. **Inspect** the running guest:
@@ -89,7 +89,7 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
 - `notify.py` posts a message to the user's Discord (webhook URL kept outside the repo). See handoff.md, "Working
   with the user".
 - On the Duet, the image itself keeps each boot's kernel log and logcat on the stick's `GBOS-LOGS` partition
-  (FAT32, readable from ChromeOS's Files app).
+  (ext4, readable from ChromeOS's Files app).
 
 ## Where it is now
 

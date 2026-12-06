@@ -116,12 +116,12 @@ turns off. Shut down from the power menu before unplugging the stick.
 
 ## Logs on the stick
 
-Every boot keeps its logs on the stick itself, in its last partition: FAT32, named **GBOS-LOGS**. (Images
-before Dec 6 don't have it.) Anything Android saves to its data partition is encrypted, and the kernel log and
+Every boot keeps its logs on the stick itself, in its last partition: ext4, named **GBOS-LOGS**. (FAT32 until
+boot 6, whose logs never reached the stick; images before Dec 6 don't have it.) Anything Android saves to its data partition is encrypted, and the kernel log and
 Android's log only live in memory, so this is the copy you can read afterwards.
 
 - **From ChromeOS:** leave the stick in and boot ChromeOS (Ctrl+D). **GBOS-LOGS** shows up as a drive in the Files
-  app. On another computer it opens like any USB drive.
+  app. On another computer, Linux opens it; Windows and macOS need an ext4 driver.
 - **Layout:** one folder per boot, `boot-00007_20261206-051859` (boot number, then the start time in UTC). The
   newest 8 boots are kept. In each:
   - `kernel.txt`: the kernel log from power-on, including what scrolls past on the screen.
@@ -131,8 +131,13 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
-  - `net.txt`: Wi-Fi state and network addresses, rewritten every minute once Android has booted (while Wi-Fi is
-    being brought up; Wi-Fi logging is verbose for the same reason).
+  - `probes.txt`: whether the stick returned what the logger had just written (after mounting, at boot completed,
+    every 10 minutes, at shutdown). "ok" means it did.
+- **A small copy on the `metadata` partition** (Android's own; ChromeOS shows it as a drive named **metadata**),
+  folder `gbos-logs`: the newest boot's `steps.txt` (the logger's steps), `probes.txt`, `info.txt`, `kernel.txt`
+  (the last 1.5 MB) and `logcat-w.txt` (warnings and errors, up to 1 MB); `gbos-logs.prev` keeps the previous
+  boot's steps and probes. It's there because boots 5 and 6 lost everything on the old FAT32 partition while
+  this one kept Android's writes. It goes once GBOS-LOGS is shown to keep its logs.
 - `next-boot.txt` next to the folders holds the next boot's number.
 - **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen
   (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`). If it dies, init starts it again later in the
@@ -140,8 +145,8 @@ Android's log only live in memory, so this is the copy you can read afterwards.
 - **What can be missing:** the logs are written to the stick every 15 seconds, so after a hang or a power-off the
   last few seconds may be missing. A boot that dies before Android starts (a kernel panic) leaves no folder:
   the log script below reads that from memory instead.
-- **To share:** send the boot's folder (zip it in the Files app), or paste the relevant part of `kernel.txt` or
-  `logcat.txt`.
+- **To share:** run the log script (below): it collects the newest two boot folders and the `metadata` copy. Or
+  zip the boot's folder in the Files app, or paste the relevant part of `kernel.txt` or `logcat.txt`.
 
 ## If it doesn't come up
 

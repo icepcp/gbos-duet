@@ -37,7 +37,15 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
     charging through the hub's PD port and the power button work. Wi-Fi stays "Saved". **The logs were lost**:
     the logger stopped right before making the boot folder (COMPAT #24). Boot 6 drops the GPU's CPU fallback
     and makes the logger restart and report its steps.
-- **Not done:** audio and sensors HALs, suspend, install to eMMC, Wi-Fi connecting.
+  - **Attempt 6 (Dec 6 10:47, image of 10:20, "boot6b"): Wi-Fi connects** (WPA3, after `sae_pwe=2` and `pmf=1`).
+    **Setup can't finish:** online, Google's checkin sees a Dell mica on its factory build and requires an update
+    nothing here can install, and setup offers no way past it (COMPAT #26). **The logs vanished again**, this
+    time with the logger proven to have run all session (pstore console): nothing written through the mounted
+    FAT reached the stick, while Android's ext4 `/metadata` on the same stick kept its writes (COMPAT #24).
+    Privacy policy and Terms (web pages) make the screen flicker (COMPAT #25). Boot 7 lets setup skip the network
+    (`ro.setupwizard.require_network` removed from product in `graft.sh`), makes `GBOS-LOGS` ext4 with a copy on
+    `/metadata` and read-back probes, and drops the Wi-Fi bring-up logging.
+- **Not done:** audio and sensors HALs, suspend, install to eMMC.
   SELinux is still permissive.
 
 ## Key findings
@@ -198,11 +206,11 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
      needs a driver string in the Image or a module, or an entry in `kernel/dtcheck-known.txt`. Otherwise the
      build stops. That catches missing SoC drivers that QEMU can't (MTK\_IRQ, PWRSEQ\_SIMPLE).
    - The partitions come from `build/parts` and `initrd-gbos.img`; the kernel from `kernel/out`.
-   - Partition 6, `gbos_logs`, is an empty FAT32 (label `GBOS-LOGS`, `LOGS_MB`, default 1 GiB) at the end of the
+   - Partition 6, `gbos_logs`, is an empty ext4 (FAT32 until boot 7; label `GBOS-LOGS`, `LOGS_MB`, default 1 GiB) at the end of the
      disk, for `gbos-logsave`. userdata stays partition 5.
    - **Reproducible layout (Dec 6):** super has a fixed size (`SUPER_MB`, default 7 GiB; the partitions need about
      5.7 GiB), so metadata, userdata and gbos\_logs keep their offsets when system or vendor grow. The mkfs calls
-     use fixed UUIDs, hash seeds and timestamps (`mkfs.fat --invariant`). Two builds from the same parts differ
+     use fixed UUIDs, hash seeds and timestamps (`E2FSPROGS_FAKE_TIME`). Two builds from the same parts differ
      only in the GPT's random GUIDs and KERN-A's FIT timestamp, which the guest never writes. `build/out/usb/state.txt`
      records what a saved QEMU first boot depends on: the partition table, the metadata and gbos\_logs filesystems,
      and the system, system\_ext and product fingerprints. Vendor, system\_dlkm and the kernel aren't in it.
@@ -291,10 +299,13 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | Display (Duet) | mediatek-drm has no render node, so minigbm allocates on `card0`. The allocator service opens it first and becomes DRM master; drm\_hwcomposer (system:graphics, no CAP\_SYS\_ADMIN) then can't `SET_MASTER` ("DRM/KMS master access required"), and SurfaceFlinger aborts with "HWC did not hotplug". QEMU never shows it: minigbm uses virtio-gpu's render node | Kernel patch 0002: the graphics group may take master over. Look for "takes DRM master over" in dmesg |
 | Bluetooth | The krane DTS asks `btqca` for `qca/nvm_00440302_i2s.bin`, which linux-firmware doesn't have, and there's no fallback | Install linux-firmware's `nvm_00440302_i2s_eu.bin` under that name (`vendor.sh`) |
 | Input (Duet) | The panel is portrait-native and the display is turned 270 degrees, but touch isn't turned with it: swipes arrive 90 degrees off (seen by the kukui port) | IDC `touch.orientation = ORIENTATION_270` for `Vendor_27c6_Product_0e30/0e31` |
-| SELinux labels | `sed -i` on a staged file replaces it with a new one without the `security.selinux` xattr. Permissive mode doesn't notice; enforcing would refuse the file | Edit staged files with `sedl` in `vendor.sh` (restores the label). `vendor.sh` fails if any staged file ends up unlabeled |
+| SELinux labels | `sed -i` on a staged file replaces it with a new one without the `security.selinux` xattr (and may change its mtime and mode). Permissive mode doesn't notice; enforcing would refuse the file | Edit staged files with `sedl` in `vendor.sh` (restores the label). `vendor.sh` fails if any staged file ends up unlabeled. `graft.sh` sets the product `build.prop`'s label and mtime back by hand |
 | Rescue Party | On a userdebug system it only stays off while a USB gadget is connected. The Duet has none, so a crash loop ends in "reboot recovery", which on a Chromebook is a plain reboot: the evidence is lost | `persist.sys.disable_rescue=true` in vendor `build.prop` |
 | Logs | ChromeOS's crash reporter takes the failed boot's `dmesg-ramoops` record out of pstore at boot, and without crash-report consent keeps nothing (`/var/spool/crash` stays empty). Only `console-ramoops` survives | Make the console record complete (see Console). `duet-logs.sh` also saves crash\_reporter's lines from `/var/log/messages` and the ramoops settings |
-| Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own FAT32 log partition, written by `gbos-logsave` (FAT, so `fsck_msdos -p` before mounting and a `sync` every 15 s) |
+| Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own log partition (ext4 since boot 7, FAT32 before), written by `gbos-logsave` (`e2fsck -p` before mounting, a `sync` every 15 s), plus a small copy on `/metadata` and read-back probes while the stick is under suspicion |
+| Logs (Duet's stick) | On boots 5 and 6, nothing written through the mounted FAT32 reached the stick ("Generic External", usb-storage, no caching mode page), while ext4 `/metadata` kept its writes. QEMU can't show this: its disk is virtio-scsi `scsi-hd` | Test storage changes on the Duet with probes (write, `sync`, `echo 3 > drop_caches`, read back) and raw partition copies from ChromeOS, not only in QEMU |
+| Setup (online) | The device presents itself as a Dell mica on its factory build (`ro.build.fingerprint` from mica's product), so Google's checkin requires an update in setup that nothing here can install: an endless loop | `ro.setupwizard.require_network` removed from product (`graft.sh`): skip the network in setup, add Wi-Fi and the account afterwards |
+| Setup under QEMU | With Ethernet and internet, setup checks in at once, but under TCG the guest runs at load 60: setup ANRs and restarts, and doesn't reach the update step in 15 minutes | Read setup's decisions from the log (`SetupWizard` tag) rather than driving it; or find a faster guest |
 
 ## Next steps
 

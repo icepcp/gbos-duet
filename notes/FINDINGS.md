@@ -729,3 +729,59 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   do, the logger or the FAT.
 - Also seen: setup asks to update and the check says up to date (no update path; COMPAT #22); Privacy policy and
   Terms (web pages) make the screen flicker (COMPAT #25), with nothing on the console.
+
+### Boot 6's partitions, copied raw from ChromeOS afterwards (2026-12-06)
+
+- **`gbos_logs` (sda6) is the image as built, byte for byte, but for one byte:** FSInfo's next-free hint, 2 → 3
+  (offset 0x3EC). That is Android's `fsck_msdos -p -f` at mount time (BSD fsck rewrites a hint that points at a
+  used cluster, here the root directory's). fsck writes the raw device and closes it, which flushes. Nothing
+  from the mounted FAT is there: not the dirty bit Linux sets synchronously at mount (boot 5's copy had it), not
+  `README.txt` or `next-boot.txt`, no deleted entries, no log text anywhere in the 1 GiB.
+- **`metadata` (sda4, ext4, Android's `/metadata`) kept Android's writes:** `aconfig`, `apex`, `vold` (10:47:12–13,
+  this boot) and `bootstat` at 10:55:03, six seconds before the reboot. Mount count 2 (Android, then ChromeOS).
+- **Same partition table on both sides:** the console's `sda: sda1 … sda6` and ChromeOS's `cgpt show` agree with the
+  image (sda6 at 27262976). The kernel warns that the backup GPT isn't at the disk's end; depthcharge's vboot
+  then rewrote it there at the USB boot (cgpt: Sec GPT at 250069646). Harmless: the primary table is unchanged.
+- **No kernel complaint all session:** no I/O, SCSI, FAT, USB reset or hung-task line at level ≤ 3, and init's
+  final `sync()` took 2 ms (nothing left dirty). The stick: "Generic External 1.14", 128 GB, usb-storage (not
+  UAS) behind the hub, no caching mode page, so Linux never sends it a cache flush.
+- **Why QEMU didn't catch it:** QEMU's disk is virtio-scsi `scsi-hd`, not usb-storage; there the logs did reach the
+  disk image (read from the overlay after killing QEMU).
+- **Ruled out:** a fake-capacity stick that wraps (dd's 14 GiB read back fine: Android boots from 0–7 GiB, and
+  sda6 reads as written); a rewrite from the image (there was no flash between the boot and the copy, firmware
+  event log); ChromeOS's own mounts (the log script mounts read-only; cros-disks doesn't restore old data);
+  vold (it only manages QEMU's `vdf`).
+- **Not explained:** why FAT writes vanish and ext4 writes don't, on the same stick in the same session. Candidates:
+  something specific to the FAT mount, or the stick losing writes in that region (13–14 GiB) or of that pattern.
+- **Boot 7's answer:** `GBOS-LOGS` becomes ext4 (what survived), a small copy of each boot goes to `/metadata`
+  (the control), and the logger probes the stick: write, `sync`, drop the page cache, read back, at mount, boot
+  completed, every 10 min and at shutdown, reported at level 3 (pstore) and in `probes.txt`. ext4 survives: FAT
+  was the problem. Only the `/metadata` copy survives: the region or the stick. Probes "ok" but files gone
+  afterwards: the stick loses data at the reboot (then try cache flushes, `cache_type`).
+
+## Setup's update loop (boot 6, COMPAT #26)
+
+- **What the user saw on the Duet:** once Wi-Fi connected, setup said an update was available, with no skip.
+  "Get updates" opened the updater, which said the system was up to date; back in setup, the same screen.
+- **Who asks:** Google's phone setup wizard (`com.google.android.setupwizard`, product), which the desktop wizard
+  (`com.google.android.desktop.setupwizard`, system_ext) runs its flows through. Its manifest has
+  `update.OtaUpdateCheck` and `update.OtaUpdateActivity` (actions `OTA_UPDATE_CHECK`, `OTA_UPDATE`). Its strings
+  log "Check required OTA: needed=", "Not required ota, set secondary button" (an optional update gets a skip
+  button; the user had none, so this one is *required*) and "Skip checkin since NETWORK_SKIPPED be set".
+- **Why it's required:** the device presents itself as `Dell/mica/mica:17/CL3B.260622.273.R1/16471258:user/
+  release-keys` (`ro.build.fingerprint`, from the mica product partition; the system partition is
+  `desktop_generic` `CLE3.260929.004` userdebug). To Google's checkin that is a real Googlebook on its June
+  factory build, and factory builds must update during setup (as on Pixels). The updater finds nothing it can
+  install on this device, so the loop never ends. Nothing here may install that update anyway: it would replace
+  Dell's partitions on a Duet.
+- **QEMU:** a warm boot reaches setup with Ethernet and real internet; setup requests the checkin as soon as the
+  network validates ("[jsb] Requesting checkin"). Under TCG the guest runs at load 60 and setup ANRs and restarts
+  before the update step, so the screen itself wasn't reproduced.
+- **Fix (boot 7):** mica's product `build.prop` sets `ro.setupwizard.require_network=any`, which removes setup's
+  "Skip" at the network step. `graft.sh` now deletes that line (product loads last, so vendor can't override it).
+  Offline, setup skips the checkin and the update check; Wi-Fi and the Google account come after setup, in
+  Settings. Not chosen: a different fingerprint (Google sign-in and Play certification key on it), disabling the
+  setup wizard's update activities (its script engine's reaction is unknown), `ro.setupwizard.mode` (semantics
+  unknown in this version).
+- `sed -i` on the staged `build.prop` dropped its SELinux label (the host has no SELinux) and its timestamp:
+  `graft.sh` sets both back (`system_file`, mica's mtime; mode 0600 as in mica).
