@@ -35,6 +35,7 @@ Status words:
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
 | 7 | Dec 6 14:26 | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | **Setup finished** (Wi-Fi skipped). The logs survived (ext4; every probe "ok"). Wi-Fi connected after setup; HDMI works. ~3 min after going online, SystemUI crash-looped (SIGILL in its TFLite library, #25) until the screen stayed black; Restart from the power menu | `build/duet-logs/boot7` |
+| 8 | planned | Dec 6 15:27 ("boot8"): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup: `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`) | | |
 
 ## Features, ranked
 
@@ -111,7 +112,7 @@ library was built for Dell's newer CPU. This image carries the same TFLite versi
 
 **Second goal: Google sign-in and the Play Store** (#6), which the crash loop blocked on boot 7.
 
-**What the image changes from boot 7's** (@IMAGE@):
+**What the image changes from boot 7's** (Dec 6 15:27, `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1`, archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`):
 1. **SystemUI's TensorFlow Lite:** mica's 2.11.0 (ARMv8.2) replaced in `SystemUITitan.apk` by Maven Central's
    2.11.0 (plain ARMv8.0); the APK is re-aligned and re-signed with the platform key (`graft.sh`).
 2. **MultiDisplayProvider removed:** the emulator's extra-display app, which flooded logcat (`graft.sh`).
@@ -120,7 +121,15 @@ library was built for Dell's newer CPU. This image carries the same TFLite versi
 
 Unchanged: the kernel and its command line, the GPU (Mesa), Wi-Fi, setup without a network.
 
-**Tested in QEMU:** @QEMU@
+**Tested in QEMU:** a cold boot of this image (`GUEST=usb`, TCG `cortex-a72`, ARMv8.0) reached the desktop. The library in
+the shipped `SystemUITitan.apk`, loaded from inside the installed APK through a class loader made for the APK (as
+SystemUI loads it), runs SystemUI's back-gesture model on that CPU: same scores as the Maven copy, where mica's
+library dies with "Illegal instruction". No SIGILL; no MultiDisplayProvider and no multidisplay errors; the logger
+writes `boot-00001` without probes or a `/metadata` copy and stops cleanly at shutdown; `duet-logs.sh`, run as
+root with the snapshot attached through `qemu-nbd`, collects it. One SystemUI restart: an ANR (KeyguardService took
+71 s to start at load 35, first boot under emulation), not TFLite: the flag is unset under QEMU, so SystemUI never
+loads it there. The back swipe itself can't be tried under QEMU (no touchscreen, no server flags): that's the Duet's
+test.
 
 **Tests:**
 1. **Setup:** skip Wi-Fi again (online, setup still asks for an update it can't install, #26).
@@ -138,7 +147,7 @@ Unchanged: the kernel and its command line, the GPU (Mesa), Wi-Fi, setup without
    ```
    cd ~/Downloads
    scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot8.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be @SHA@
+   sha256sum gbos-duet-usb.img.zst          # must be c1712311c012e16ecba51491d3a1b9626f6b0b1123e44f164dd9e1892bd852a1
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress

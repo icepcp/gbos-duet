@@ -887,3 +887,20 @@ plus 828 standalone `.so` files under the staged system, system_ext and product.
 So SystemUI's TFLite was the one library that could SIGILL on the Duet. Apps updated or downloaded from Play target
 every arm64 device, so they're built for ARMv8.0. Rerun the scan whenever mica's (or another Googlebook's) apps
 change: QEMU only reaches the code paths it happens to run.
+
+### Boot 8's image under QEMU (Dec 6 15:27 image, cold boot)
+
+- **The shipped APK** (from `build/parts/system_ext.img`): its `libtensorflowlite_jni.so` is byte-identical to
+  Maven's, 0 unguarded instructions, stored, `zipalign -c -p 4` clean, signed with the AOSP platform key.
+- **Loaded as SystemUI loads it:** `System.load("…/SystemUITitan.apk!/lib/arm64-v8a/…")` from a plain class loader
+  is refused (its linker namespace `clns-1` only permits `/data` and `/mnt/expand`). The test therefore builds a
+  `PathClassLoader(apk, apk + "!/lib/arm64-v8a")`, so TFLite's own `System.loadLibrary` maps the library straight
+  out of the installed APK. Result: XNNPACK delegate, scores 0.994 / 0.0003 / 0.993, "TFLITE OK".
+- **The rest:** desktop up at 1,321 s of guest uptime; no SIGILL; MultiDisplayProvider gone; `boot-00001` without
+  probes or `/metadata/gbos-logs`; the logger stopped cleanly at shutdown (no 3 s kill). `duet-logs.sh` as root,
+  with the snapshot attached by `qemu-nbd -r` (so `blkid -L GBOS-LOGS` finds `nbd0p6`, a real partition), mounted
+  it read-only, copied the folder and unmounted. (A first try found a stale FAT32 `GBOS-LOGS` loop device from an
+  earlier session, and udev's by-label link kept pointing at it after `losetup -d` until `udevadm trigger`.)
+- **One SystemUI restart:** an ANR, KeyguardService taking 71 s to start at load 35 on the first boot. Under QEMU
+  SystemUI never loads TFLite (the flag is unset), so this is emulation load, as on earlier cold boots.
+- Saved as the new warm snapshot.
