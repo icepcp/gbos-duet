@@ -63,6 +63,7 @@ echo "== SystemUITitan: TensorFlow Lite 2.11.0 built for ARMv8.0"
 # back-gesture model once Google's servers set DeviceConfig systemui/use_back_gesture_ml_model, i.e. after the
 # device goes online: SIGILL in createInterpreter, SystemUI crash loop (boot 7). Maven's build of the same version is
 # plain armv8-a, exports the same 56 JNI functions with the same signatures, and calls back no Java SystemUI lacks.
+# Check under QEMU with scripts/tflite_check/run.sh (runs SystemUI's model on the ARMv8.0 CPU, from the APK).
 A=$S/system_ext/priv-app/SystemUITitan/SystemUITitan.apk; L=lib/arm64-v8a/libtensorflowlite_jni.so; T=$(mktemp -d)
 mkdir -p $T/lib/arm64-v8a; unzip -p $ROOT/dl/tflite/tensorflow-lite-2.11.0.aar jni/arm64-v8a/libtensorflowlite_jni.so > $T/$L
 [ -z "$($ROOT/scripts/unguarded.sh $T/$L)" ] || { echo "Maven TFLite has unguarded instructions"; exit 1; }

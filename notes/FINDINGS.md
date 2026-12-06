@@ -835,7 +835,7 @@ of logcat that survived:
 - QEMU never met the first or third condition: no flag sync, setup not finished in the warm snapshot, and QEMU 6.2's
   virtio tablet has no `BTN_TOUCH`, so Android classes it as a keyboard. Setting the flag by hand, restarting
   SystemUI, and even finishing setup didn't bring the handler up there.
-- DeviceConfig persists the flag, so the boot-7 stick now crash-loops from the start: not worth booting again.
+- DeviceConfig persists the flag on the stick's data partition (a full write of the next image wipes it).
 - The Nov 1 notes had flagged this library ("only TFLite in SystemUITitan has 164 hits - check dispatch"). It was
   never followed up; the scans after it covered standalone ELFs and HALs, not libraries inside APKs.
 
@@ -853,7 +853,7 @@ against Maven's, sha256 `8602e9f3…52d9ca`) ships an arm64 library built for pl
 - Rejected: Dell's Desktop Recorder bundles TFLite 2.22.0 (clean, same 56 names), but its `createInterpreter`
   gained a boolean (`(JJIZZLjava/util/List;)J`): arguments would land in the wrong registers.
 
-**Tested under QEMU (TCG `cortex-a72`, ARMv8.0).** A 40-line Java program (`javac --release 8`, then `dx`), run with
+**Tested under QEMU (TCG `cortex-a72`, ARMv8.0).** A 40-line Java program (`scripts/tflite_check/`) (`javac --release 8`, then `dx`), run with
 `app_process` and `SystemUITitan.apk` on the classpath, so it uses SystemUI's own TFLite Java classes. It loads a
 library, maps `backgesture.tflite`, and calls `Interpreter(ByteBuffer)` and `runForMultipleInputsOutputs` with five
 `long[1]` inputs, as `EdgeBackGestureHandler` does:
