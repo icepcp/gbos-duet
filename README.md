@@ -3,8 +3,8 @@
 Research and build scripts for running Google's Googlebook OS (Android 17 desktop) on the
 Lenovo Chromebook Duet (`krane`, MediaTek MT8183, Cortex-A73/A53, 4 GB).
 
-**Status: boots to the Googlebook desktop under QEMU on an ARMv8.0 CPU. A live-USB image for the Duet is built
-(own kernel, depthcharge-signed) but not yet tried on hardware.**
+**Status: the live-USB image boots to Googlebook's setup wizard on a real Duet (Dec 6): display, touchscreen,
+Wi-Fi and the hardware keys work. Under QEMU on an ARMv8.0 CPU it reaches the Googlebook desktop.**
 The real Googlebook framework, SystemUITitan and NexusLauncher run on `-cpu cortex-a72` (the Duet's ISA level)
 with zero illegal instructions and reach `sys.boot_completed`, also in a 4 GB guest like the Duet's: about 1.3 GB
 used at the desktop, with no memory pressure.
@@ -66,7 +66,7 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
    | Step | Script | What it does |
    | --- | --- | --- |
    | 6 | `kernel.sh` | ACK android16-6.12 + `gki_defconfig` + `kernel/duet.config` + `kernel/patches`: MT8183/krane drivers built in, plus virtio for QEMU. Installs the Rust toolchain ACK needs (ashmem is a Rust driver) |
-   | 7 | `build_usb.sh` | 14 GiB live-USB image: vboot-signed FIT kpart (lz4 kernel, krane DTBs, ramdisk) + super, metadata, userdata. Stops first if `dtcheck.py` finds a krane device with no driver in the kernel |
+   | 7 | `build_usb.sh` | 14 GiB live-USB image: vboot-signed FIT kpart (lz4 kernel, krane DTBs, ramdisk) + super, metadata, userdata, and a FAT32 log partition. Stops first if `dtcheck.py` finds a krane device with no driver in the kernel |
    | 8 | `run_qemu.sh` with `GUEST=usb` | Boots that image file under QEMU the way the Duet would (Duet command line, disk on SCSI, found by partition UUID) |
 
 4. **Inspect** the running guest:
@@ -81,8 +81,11 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
 - `symcheck.py <elf> <libdir>...`: static check that a binary's libraries and symbols all resolve, before a boot cycle.
 - `notes/jni/dexnatives.py`: list native methods from modern dex files (Ubuntu's `dexdump` can't parse them).
 - `cpio_list.py`: unpack concatenated ramdisk cpio archives.
-- `duet-logs.sh` runs **on the Duet**, in ChromeOS, after a failed USB boot. It collects pstore, crash reports and
-  the firmware event log into Downloads, with a `summary.txt` to paste. See `docs/duet-usb.md`.
+- `duet-logs.sh` runs **on the Duet**, in ChromeOS, after a failed USB boot. It collects pstore, crash reports,
+  the firmware event log and the stick's own logs into Downloads, with a `summary.txt` to paste. See
+  `docs/duet-usb.md`.
+- On the Duet, the image itself keeps each boot's kernel log and logcat on the stick's `GBOS-LOGS` partition
+  (FAT32, readable from ChromeOS's Files app).
 
 ## Where it is now
 
@@ -102,8 +105,9 @@ For the Duet there is now a live-USB image. ChromeOS stays on the eMMC.
   firmware name, and battery events. Their findings on audio, sensors, GPU, video and cameras feed the plan
   in `notes/HARDWARE.md`.
 
-The image boots under QEMU exactly as the Duet would load it, through to the Googlebook setup wizard. Only
-depthcharge itself and the MT8183 drivers remain, which only hardware can test. See [`handoff.md`](handoff.md),
+On Dec 6 the image booted on the user's Duet (krane sku176) to a usable setup wizard: display, touchscreen,
+Wi-Fi, volume and power keys work. Under QEMU it boots exactly as the Duet loads it, through to the same
+wizard. See [`handoff.md`](handoff.md),
 and [`notes/HARDWARE.md`](notes/HARDWARE.md) for the plan for each piece of Duet hardware.
 
 ## References

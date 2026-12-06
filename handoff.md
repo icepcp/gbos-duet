@@ -29,6 +29,9 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
     Gotchas) and panicking when init couldn't find the stick. Fixed, plus `scripts/dtcheck.py` against the next
     such gap. The next image also has fixes taken from the kukui LineageOS port (DRM master, touch rotation,
     keyboard top row, Bluetooth firmware, battery uevents; `notes/FINDINGS.md`).
+  - **Attempt 4 (Dec 6, image of Dec 5 17:51): Googlebook's setup wizard on the Duet, usable.** Touchscreen,
+    Wi-Fi, volume and power keys work. Since then, every boot's kernel log and logcat are saved on the stick
+    (partition `GBOS-LOGS`, readable from ChromeOS), and `dlkm_loader` no longer runs under our kernel.
 - **Not done:** Panfrost/Mesa (graphics are SwiftShader for now), audio and sensors HALs, suspend, install to eMMC.
   SELinux is still permissive.
 
@@ -119,6 +122,11 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - Mica's VPD executor lazy HAL (see Boot blockers).
    - drm\_hwcomposer (Cuttlefish's vendor APEX) in place of ranchu HWC3, `client` backend. It is plain KMS, so the
      same vendor drives virtio-gpu and mediatek-drm.
+   - `gbos-logsave` (`vendor/bin/gbos-logsave.sh`, started in `on init`): wherever the stick's `gbos_logs`
+     partition exists (the Duet, `GUEST=usb`), it writes each boot's dmesg, logcat, pstore and props there. See
+     "Inspecting the guest".
+   - `dlkm_loader` and the zram modprobe from `init.ranchu.rc` only for `androidboot.gbos.target=qemu`: they load
+     the emulator kernel's modules, which fail under ours.
    - Real-hardware pieces, which are inert under QEMU:
      - The Ethernet feature, so EthernetService does DHCP.
      - Wi-Fi and Bluetooth firmware (the BT NVM under the name the DTS asks for), and our kernel's modules in
@@ -176,6 +184,8 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
      needs a driver string in the Image or a module, or an entry in `kernel/dtcheck-known.txt`. Otherwise the
      build stops. That catches missing SoC drivers that QEMU can't (MTK\_IRQ, PWRSEQ\_SIMPLE).
    - The partitions come from `build/parts` and `initrd-gbos.img`; the kernel from `kernel/out`.
+   - Partition 6, `gbos_logs`, is an empty FAT32 (label `GBOS-LOGS`, `LOGS_MB`, default 1 GiB) at the end of the
+     disk, for `gbos-logsave`. userdata stays partition 5.
    - The kpart is a FIT (lz4 Image, uncompressed ramdisk, both krane DTBs), signed with the vboot developer keys
      from `vboot-kernel-utils`.
 7. `GUEST=usb setsid scripts/run_qemu.sh &` boots that image file the way the Duet would:
@@ -194,7 +204,16 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
     with the console's echo of the command.
   - Under heavy load, or with big output such as a full logcat, the serial shell can still stall: use adb for those.
 - `adb connect 127.0.0.1:5555` works once `gbos-net` sets a static IP. It goes offline whenever system\_server restarts.
+  Under `GUEST=usb` (target `duet`) there's no `gbos-net`: EthernetService gets the address from QEMU's DHCP, and
+  the same `adb connect` works once Android is up.
+- **The stick's log partition** (`GBOS-LOGS`, mounted at `/mnt/gbos_logs` in Android). From the host, after QEMU has
+  stopped, copy it out of the overlay with `qemu-img dd -f qcow2 -O raw bs=1M skip=13312 count=14336
+  if=build/out/usb-test.qcow2 of=logs.raw`, then `sudo mount -o loop,ro`. qemu-img's `count` counts from the
+  start of the image, not from `skip`; the offset is partition 6's start in MiB (`sgdisk -i 6`).
 - `echo "screendump $PWD/shot.ppm" | socat - UNIX-CONNECT:build/out/mon.sock` grabs the screen. Convert it with PIL.
+- **On the Duet, every boot:** `GBOS-LOGS` on the stick has the boot's `kernel.txt`, `logcat.txt*`, `info.txt`,
+  `props-boot-completed.txt` and the previous boot's pstore (`docs/duet-usb.md`, "Logs on the stick"). The user
+  can open it in ChromeOS's Files app. Over Wi-Fi: `adb connect <duet-ip>:5555`.
 - **On the Duet:** after a failed USB boot, `scripts/duet-logs.sh`, run as root from ChromeOS's VT2, collects pstore,
   `/var/spool/crash`, the firmware event log and more into Downloads, with a `summary.txt`. The user fetches it
   from GitHub with `curl ... | sudo bash` (`docs/duet-usb.md`), so it must be pushed first. Logs from the user go in
@@ -246,6 +265,7 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | SELinux labels | `sed -i` on a staged file replaces it with a new one without the `security.selinux` xattr. Permissive mode doesn't notice; enforcing would refuse the file | Edit staged files with `sedl` in `vendor.sh` (restores the label). `vendor.sh` fails if any staged file ends up unlabeled |
 | Rescue Party | On a userdebug system it only stays off while a USB gadget is connected. The Duet has none, so a crash loop ends in "reboot recovery", which on a Chromebook is a plain reboot: the evidence is lost | `persist.sys.disable_rescue=true` in vendor `build.prop` |
 | Logs | ChromeOS's crash reporter takes the failed boot's `dmesg-ramoops` record out of pstore at boot, and without crash-report consent keeps nothing (`/var/spool/crash` stays empty). Only `console-ramoops` survives | Make the console record complete (see Console). `duet-logs.sh` also saves crash\_reporter's lines from `/var/log/messages` and the ramoops settings |
+| Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own FAT32 log partition, written by `gbos-logsave` (FAT, so `fsck_msdos -p` before mounting and a `sync` every 15 s) |
 
 ## Next steps
 
@@ -271,16 +291,18 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [x] depthcharge image: a FIT with explicit nodes, a vboot developer-key kpart, a KERN-A partition, and the disk
   found by `androidboot.boot_part_uuid=%U` (`build_usb.sh`).
 - [x] The same image boots under QEMU with our kernel and the Duet command line (`GUEST=usb`).
-- [ ] **First boot on the Duet** (`docs/duet-usb.md`). If it fails, the user collects `/sys/fs/pstore/*` from
-  ChromeOS. Most likely trouble spots, in order:
+- [x] **First boot on the Duet** (`docs/duet-usb.md`): done Dec 6, the setup wizard with touch, Wi-Fi and the
+  keys working. Still to check on hardware (dmesg and logcat are in `GBOS-LOGS` now): the keyboard cover, patch
+  0002's "takes DRM master over", the first-boot Wi-Fi timeout on later first boots. The trouble spots listed
+  before the boot were:
   - DSI panel or backlight bring-up: a black screen, but pstore shows Android running.
   - minigbm's "mediatek" dumb-buffer path, or drm\_hwcomposer on mediatek-drm. The DRM master clash is handled
     by patch 0002, untested on hardware.
   - USB stick enumeration timing before first-stage init: init waits for the boot partition UUID.
   - Touchscreen orientation (IDC from the kukui port's findings, untested here) or keyboard-cover input.
-- [ ] Wi-Fi: check that `gbos.rc` loads ath10k_sdio and that the emulator's wifi HAL + wpa_supplicant drive
-  `wlan0`. If `wlan0` is missing on the first boot only: the SDIO firmware download timed out during the
-  first-boot disk writes (kukui port); unbind/bind `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
+- [x] Wi-Fi: works (Dec 6), connected during setup on a first boot. If `wlan0` is ever missing on a first boot:
+  the SDIO firmware download timed out during the first-boot disk writes (kukui port); unbind/bind
+  `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
 - [ ] Bluetooth: firmware is in place; load `hci_uart`/`btqca` from `gbos.rc` and check that the emulator's BT
   HAL takes `hci0` over the mgmt socket.
 - [ ] Audio: the MT8183 machine driver is built in. Krane has no headphone jack: speaker and built-in mic only.
@@ -300,11 +322,17 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   DPI tops out at a 100 MHz pixel clock, so the kernel only offers modes up to 1080p30 / 720p60. Android side
   untested: drm\_hwcomposer hot-plug of a second display, and Googlebook's handling of it. No audio over it yet.
 - [ ] Trim RAM: zram tuning, preinstalled Google apps.
-- [ ] Cleanup: with our kernel (the Duet, and `GUEST=usb`), `init.ranchu.rc` still starts `vendor.dlkm_loader` at
-  early-init. It tries the emulator kernel's modules from `/vendor/lib/modules` and `/system/lib/modules`, and they
-  all fail with "Exec format error" (`struct module` size mismatch). Then it aborts and leaves a tombstone-style
-  backtrace on the console about 11 s in. The `modprobe zram.ko` next to it fails the same way: zram is built in.
-  Harmless, since boot completes, but noise in Duet logs. Start it only for `androidboot.gbos.target=qemu`.
+- [ ] **adb has no authorization.** The emulator's system\_ext sets `ro.adb.secure=0`, and `/adb_keys` is a
+  dangling link to `/product/etc/security/adb_keys`. adbd listens on :5555 on every interface, so on the Duet's
+  Wi-Fi anyone on the network gets a shell, and `adb root` (checked Dec 6: a host with an unknown key connected).
+  Fix: `ro.adb.secure=1` plus the build host's key in `/product/etc/security/adb_keys` for QEMU. First check that
+  SystemUITitan shows the "Allow debugging?" prompt, or put the user's own key in too. Until then the docs say:
+  trusted networks only.
+- [x] Cleanup, done Dec 6 in `vendor.sh`: `init.ranchu.rc` started `vendor.dlkm_loader` at early-init even under
+  our kernel (the Duet, and `GUEST=usb`). It tried the emulator kernel's modules from `/vendor/lib/modules` and
+  `/system/lib/modules`, which all failed with "Exec format error" (`struct module` size mismatch), then aborted
+  with a tombstone-style backtrace on the console, about 6 s in on the Duet (the user's photo). The `modprobe zram.ko`
+  next to it failed the same way (zram is built in). Both now run only for `androidboot.gbos.target=qemu`.
 
 ## Sources
 

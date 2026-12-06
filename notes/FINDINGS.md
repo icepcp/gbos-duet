@@ -432,3 +432,95 @@ Looked at how other ROMs for this tablet are put together, to reuse what they al
   the composer is the first to open `card0`. `goldfish-logcat` never started. Inside the guest the new files
   have their labels (`vendor_idc_file`, `vendor_keylayout_file`, `vendor_file`, `vendor_configs_file`). This is
   the image to put on the stick: `build/out/gbos-duet-usb.img.zst`.
+
+## First Googlebook boot on the Duet (2026-12-06)
+- **Fourth hardware attempt: the setup wizard, usable, on the Duet.** Image of Dec 5 17:51 (the one above).
+  The user's report:
+  - Googlebook booted to the setup wizard and could be used.
+  - The touchscreen, Wi-Fi, the volume rocker and the power button all work.
+
+  That confirms on hardware:
+  - depthcharge loading our FIT;
+  - the MTK\_IRQ fix, the USB stick found by `boot_part_uuid`, first-stage mount;
+  - the DSI panel, with mediatek-drm, minigbm's dumb buffers and drm\_hwcomposer composing to it;
+  - touch, through the IDC files;
+  - Wi-Fi: `PWRSEQ_SIMPLE`, the ath10k\_sdio modules and firmware. The first-boot SDIO timeout the kukui port
+    saw didn't happen this time.
+
+  Not yet reported: the keyboard cover, sound, Bluetooth, and whether dmesg has patch 0002's "takes DRM master
+  over" (whether the handover was needed or the composer opened `card0` first).
+- **A photo of the panel, about 5–26 s into the boot** (kernel console, printk 4 by then). Every message but one
+  also appears in the QEMU serial logs:
+
+  | Message | Cause | Action |
+  | --- | --- | --- |
+  | `dlkm_loader: Failed to insmod ... .gnu.linkonce.this_module section size must match`, then its abort and backtrace | The emulator kernel's modules under our kernel (known, cleanup item in handoff) | `vendor.sh` now runs `dlkm_loader` and the zram modprobe only for `androidboot.gbos.target=qemu` |
+  | `ueventd: Failed to symlink /dev/block/mmcblk0p10 to .../by-name/reserved, which already links to mmcblk0p9` | Duet only: ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; `/dev/block/by-name` holds the stick's partitions alone | None |
+  | `cutils-trace: Error opening trace file: Permission denied` | A process tracing before tracefs is set up for it | None |
+  | `selinux: setxattr failed: /cache: Read-only file system` | `restorecon` on the read-only root | None |
+  | `Checkpoint: No magic`, `vdc ... restoreCheckpoint ... '22: No magic'`, `vdc call failed with error code: 25` | userdata has `checkpoint=block`; there's no checkpoint to restore (no OTA) | None |
+  | `vold: Error getting bootctrl v1.0 module` | No boot-control HAL (no A/B updates) | None |
+  | `keystore2 generateKey returned service specific error: -67` | KeyMint's `ROLLBACK_RESISTANCE_UNAVAILABLE`: vold asks for a rollback-resistant key first, then retries without | None |
+  | `Unable to set property 'ro.boottime.init.fsck.data' ... already set`, `Could not load single persistent property file`, `logd: Cannot read /data/misc/logd/event-log-tags` | First boot: userdata freshly formatted, fsck timing recorded twice | None |
+- **Are logs saved on the stick? They weren't.**
+  - The kernel log is in RAM: `log_buf_len=4M` holds the whole boot, but only until power-off. The pstore console
+    record holds only console output (printk 4 after early-init), and only across a warm reboot.
+  - Android's logs are in logd's RAM buffers.
+  - Whatever Android does write to the stick, it writes to `/data` (tombstones, dropbox), which is
+    metadata-encrypted (dm-default-key): unreadable from ChromeOS or another computer.
+
+  So the image now writes them to the stick itself:
+  - **Partition 6, `gbos_logs`:** 1 GiB FAT32, label `GBOS-LOGS`, type "basic data", at the end of the disk
+    (`build_usb.sh`, `LOGS_MB`).
+  - **`gbos-logsave`** (vendor, started in `on init` right after logd and pstore) mounts it (`fsck_msdos -p`
+    first, since a hang leaves the FAT dirty) and makes `boot-NNNNN_<UTC>/` with:
+    - `info.txt`: uname, command line, board;
+    - `kernel.txt`: `dmesg -w`, so from power-on;
+    - `logcat.txt`: main, system, crash and events buffers, rotated at 8 MiB × 9 files;
+    - `pstore-previous-boot/`: the boot before this one, if it ended in a warm reboot;
+    - `props-boot-completed.txt`: getprop once Android reports boot completed.
+  - **Limits:** it keeps the newest 8 boots and `sync`s every 15 s, so a hang or a power-off loses about the last
+    15 s. Below 64 MiB free it drops the oldest other boot.
+  - **Reading it:** the partition shows up in ChromeOS's Files app when the stick is in, or on any computer.
+    `duet-logs.sh` copies the newest two boots and puts their errors and crashes in `summary.txt`.
+- **Testing the log partition under QEMU (`GUEST=usb`, Dec 6), three builds:**
+  - **06:15 build, first boot:** `gbos-logsave` mounted the partition and made `boot-00001_...` 18 s into the boot.
+    `sys.boot_completed` came at about 1,360 s. By then the boot folder had `kernel.txt` (3,200 lines, from
+    `[0.000000]`), 13.6 MB of logcat (rotated once at 8 MiB) and the props. `dlkm_loader` never started.
+  - **Bug found:** `README.txt` was empty. mksh writes a heredoc to a temp file under `/data/local/tmp`, and at
+    `on init` `/data` isn't mounted, so `cat` got nothing. It's now written with `echo`s.
+  - **Restarting the service** (a stand-in for a reboot) made `boot-00002`, with eight fake old folders present:
+    the two oldest went, and the counter advanced. Stopping it also stopped its `dmesg` and `logcat` (init kills
+    the process group).
+  - **Power-off, simulated with `kill -9` on QEMU:** in the partition copied off the overlay, logcat ended 9 s
+    before the kill. The FAT had its dirty bit set and the newest file had lost and over-allocated clusters, but
+    everything else was intact.
+  - **The next boot from the same overlay** (`OVERLAY_KEEP=1`) still showed the kernel's "Volume was not properly
+    unmounted". That led to two findings:
+    - Android's `fsck_msdos -p` printed "FILESYSTEM CLEAN; SKIPPING CHECKS": preen mode trusts the clean bit in
+      FAT[1], which Linux never sets (Linux's dirty flag is the boot sector's `state` byte, 0x41). Now
+      `fsck_msdos -p -f` (falling back to `-y`). By hand, `-p -f` fixed the over-allocated file and the lost
+      chains.
+    - It also reported "Invalid signature in fsinfo block": BSD fsck reads FSInfo as two sectors and wants 0x55AA
+      at the end of both, and `mkfs.fat` leaves sector 2 (backup: 8) blank. `build_usb.sh` now writes the
+      signature.
+
+    The kernel's "not properly unmounted" warning stays after a power-off even when fsck has run (fsck doesn't
+    touch Linux's flag). It's harmless.
+  - **06:48 build (final, `gbos-duet-usb.img.zst`, sha256 `fcfd0ecfc8cb7fa1...`), first boot:**
+    - `fsck_msdos -n` on the fresh partition: clean, rc 0. Only the FSInfo next-free hint was stale, which Linux
+      writes loosely.
+    - `sys.boot_completed` at about 1,370 s; printk `4 4 1 7`; no tombstones at boot completed;
+      `vendor.dlkm_loader` never started.
+    - Setup wizard on screen (`build/out/usb9.png` from the 06:15 build, `usb10.png` from this one).
+- **The emulator's Bluetooth HAL aborts once the Bluetooth stack starts** (06:15 build, a few minutes after boot
+  completed): "opening hci interface 0", "unable to open /dev/rfkill: Permission denied", "unable to open raw
+  bluetooth socket: Address family not supported by protocol". Then `FORTIFY: FD_SET: file descriptor -1` in
+  `AsyncFdWatcher`, twice in 4 minutes.
+  - Not caused by today's changes. The 17:51 test counted tombstones at boot completed, before Bluetooth started.
+  - On the Duet this repeats until the Bluetooth modules load (`AF_BLUETOOTH`). See `notes/HARDWARE.md`.
+- **adb asks for nothing.** `ro.adb.secure=0` (from the emulator's system\_ext), `/adb_keys` is a dangling link
+  to `/product/etc/security/adb_keys`, and `/data/misc/adb/adb_keys` is empty. A host whose key had never been
+  authorized connected and got a shell. adbd listens on :5555 on every interface, so with Wi-Fi working on the
+  Duet, anyone on the same network gets root (`adb root`, userdebug). `docs/duet-usb.md` warns; the fix is a
+  handoff item.
