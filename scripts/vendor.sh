@@ -169,6 +169,71 @@ on boot && property:ro.boot.gbos.target=duet
 RC
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos.rc
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
+
+# 8. Logs on the stick. Everything Android writes to /data is metadata-encrypted, and dmesg/logcat live in RAM, so
+#    a boot that hangs or is powered off leaves nothing readable. build_usb.sh adds a FAT32 partition (GPT name
+#    gbos_logs, label GBOS-LOGS); gbos-logsave writes each boot's kernel log and logcat there. ChromeOS's Files app
+#    shows it when the stick is in (and duet-logs.sh copies it), any computer can read it. Runs wherever the
+#    partition exists (the Duet, and the USB image under QEMU); without it (QEMU's own disk) it exits at once.
+sudo tee $SV/bin/gbos-logsave.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet (scripts/vendor.sh step 8): keep each boot's logs on the stick's GBOS-LOGS partition.
+P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8
+i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+[ -b $P ] || exit 0
+mkdir -p $M
+if ! grep -q " $M " /proc/mounts; then
+  # A hang or a power-off leaves lost clusters and over-long files: repair first. -f, because preen mode alone
+  # trusts the FAT's clean bit, which Linux never sets (Linux keeps its own dirty flag in the boot sector, so the
+  # kernel still warns "not properly unmounted" after this; harmless once fsck has run).
+  fsck_msdos -p -f $P >/dev/null 2>&1 || fsck_msdos -y $P >/dev/null 2>&1
+  mount -t vfat -o noatime,nosuid,nodev,noexec,dirsync,utf8 $P $M || exit 1
+fi
+# (echo, not a heredoc: mksh puts heredocs in a temp file under /data/local/tmp, and /data isn't mounted yet)
+[ -s $M/README.txt ] || {
+  echo "Googlebook OS (gbos-duet) logs, one folder per boot: boot-<number>_<start time, UTC>. The newest 8 are kept."
+  echo "  info.txt                  kernel version and command line, board"
+  echo "  kernel.txt                the kernel log (dmesg) from power-on to the end of the boot"
+  echo "  logcat.txt                Android's log (main, system, crash, events); older parts in logcat.txt.1 to .8"
+  echo "  props-boot-completed.txt  Android's properties once it reports boot completed (missing: it never did)"
+  echo "  pstore-previous-boot/     what the boot BEFORE this one left in RAM (pstore), if it ended in a warm reboot"
+  echo "The last 15 seconds or so before a hang or a power-off may be missing. More: docs/duet-usb.md in the gbos-duet repo."
+} > $M/README.txt
+n=$(cat $M/next-boot.txt 2>/dev/null); case "$n" in ''|*[!0-9]*) n=1;; esac
+echo $((n + 1)) > $M/next-boot.txt
+D=$M/$(printf 'boot-%05d' $n)_$(date -u +%Y%m%d-%H%M%S)
+mkdir $D || exit 1
+set -- $M/boot-*; while [ $# -gt $KEEP ]; do rm -rf "$1"; shift; done
+{ echo "boot $n, started $(date -u)"; uname -a; echo; cat /proc/cmdline; echo
+  tr '\0' ' ' < /proc/device-tree/compatible; echo; } > $D/info.txt 2>&1
+dmesg -w > $D/kernel.txt 2>&1 &
+( while :; do logcat -b main,system,crash,events -v threadtime -f $D/logcat.txt -r 8192 -n 8; sleep 2; done ) &
+( i=0; while ! grep -q ' /sys/fs/pstore ' /proc/mounts && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+  if ls /sys/fs/pstore/* >/dev/null 2>&1; then mkdir $D/pstore-previous-boot; cp /sys/fs/pstore/* $D/pstore-previous-boot/; fi ) &
+( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; getprop > $D/props-boot-completed.txt ) &
+# FAT has no journal: flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up
+# anyway (logcat is capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.
+while :; do
+  sleep 15; sync
+  set -- $(df -k $M | tail -n 1)
+  if [ "${4:-0}" -lt 65536 ]; then set -- $M/boot-*; [ $# -gt 1 ] && rm -rf "$1"; fi
+done
+EOF
+sudo chmod 755 $SV/bin/gbos-logsave.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-logsave.sh
+#    Started in "on init", right after the system's init.rc has started logd and mounted pstore, so it covers a boot
+#    that dies before /data is mounted. su like the other gbos services (no policy of our own yet; permissive).
+sudo tee $SV/etc/init/gbos-logsave.rc >/dev/null <<'EOF'
+service gbos-logsave /vendor/bin/gbos-logsave.sh
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:su:s0
+
+on init
+    start gbos-logsave
+EOF
+sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos-logsave.rc
 sudo find $SV/firmware $SV/lib/modules -exec setfattr -n security.selinux -v u:object_r:vendor_file:s0 {} +
 #    goldfish-logcat (init.ranchu.rc, class main) copies logcat to the emulator's /dev/hvc1 with ${ro.boot.logcat}
 #    as its filter. Neither our QEMU nor the Duet command line sets androidboot.logcat, so it failed and restarted
@@ -176,6 +241,21 @@ sudo find $SV/firmware $SV/lib/modules -exec setfattr -n security.selinux -v u:o
 #    adb/gsh.py instead. Disabled; `start goldfish-logcat` still works by hand.
 sedl '/^service goldfish-logcat /a\    disabled' $SV/etc/init/hw/init.ranchu.rc
 sudo grep -A1 '^service goldfish-logcat ' $SV/etc/init/hw/init.ranchu.rc | grep -q '^    disabled$'
+#    dlkm_loader and the zram modprobe load the emulator kernel's modules (/vendor/lib/modules, /system/lib/modules).
+#    Only the default QEMU guest runs that kernel. Under ours (the Duet, GUEST=usb) every module fails ("Exec format
+#    error", struct module size) and dlkm_loader aborts with a backtrace on the console; zram is built in anyway.
+#    So both move to an early-init action for androidboot.gbos.target=qemu.
+sedl -e '/^    start vendor.dlkm_loader$/d' -e '\#^    exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko$#d' \
+  $SV/etc/init/hw/init.ranchu.rc
+sudo tee -a $SV/etc/init/hw/init.ranchu.rc >/dev/null <<'EOF'
+
+# gbos-duet (scripts/vendor.sh): the emulator kernel's modules, only where that kernel runs (default QEMU guest)
+on early-init && property:ro.boot.gbos.target=qemu
+    start vendor.dlkm_loader
+    exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko
+EOF
+[ "$(sudo grep -c -E '^    (start vendor.dlkm_loader|exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko)$' \
+    $SV/etc/init/hw/init.ranchu.rc)" = 2 ] && sudo grep -q '^on early-init && property:ro.boot.gbos.target=qemu$' $SV/etc/init/hw/init.ranchu.rc
 #    gbos-net (step 4: static IP for QEMU user-net) only under QEMU; on the Duet, EthernetService does DHCP.
 sedl 's/^on property:sys.usb.config=adb$/on property:sys.usb.config=adb \&\& property:ro.boot.gbos.target=qemu/' $SV/etc/init/gbos-net.rc
 sudo grep -q 'gbos.target=qemu' $SV/etc/init/gbos-net.rc
