@@ -151,6 +151,14 @@ if [ -n "$KM" ]; then   # flat copy of our kernel's modules + a modules.dep with
   sed -E 's#[^ :]*/##g' $KM/modules.dep | sudo tee $SV/lib/modules/gbos/modules.dep >/dev/null
   echo "kernel modules: $(ls $SV/lib/modules/gbos/*.ko | wc -l) from $(basename $KM)"
 else echo "WARNING: kernel/out/modules missing (scripts/kernel.sh build): no Wi-Fi modules in vendor" >&2; fi
+#    - WPA3 (the user's network: WPA3-Personal, SAE, on both bands; ChromeOS connects): the emulator's supplicant
+#      config has only disable_scan_offload/wowlan_triggers/ap_scan. Added, as in AOSP's reference configs and
+#      the kukui port: sae_pwe=2 (SAE with hunting-and-pecking or hash-to-element: some WPA3 APs accept only H2E)
+#      and pmf=1 (management frame protection when the AP offers it; WPA3 networks get it required per network).
+#      Both are global keys this v2.12 supplicant parses (checked in QEMU: it reads the file, then fails only on
+#      the missing wiphy). Kernel side: CMAC, CCM and GCM are built in; regulatory.db ships in /vendor/firmware.
+sedl -e '$a\sae_pwe=2' -e '$a\pmf=1' $SV/etc/wifi/wpa_supplicant.conf
+[ "$(sudo grep -c -E '^(sae_pwe=2|pmf=1)$' $SV/etc/wifi/wpa_supplicant.conf)" = 2 ]
 sudo tee $SV/etc/init/gbos.rc >/dev/null <<'RC'
 # gbos-duet: hardware setup driven by the kernel command line (scripts/vendor.sh step 7)
 on early-init
@@ -218,6 +226,7 @@ step "mounted $(readlink -f $P) on $M"
   echo "  logcat.txt                Android's log (main, system, crash, events); older parts in logcat.txt.1 to .8"
   echo "  props-boot-completed.txt  Android's properties once it reports boot completed (missing: it never did)"
   echo "  net.txt                   Wi-Fi state and network addresses, rewritten every minute once booted"
+  echo "  wifi-dumpsys.txt          Android's full Wi-Fi state (dumpsys wifi), rewritten every minute once booted"
   echo "  pstore-previous-boot/     what the boot BEFORE this one left in RAM (pstore), if it ended in a warm reboot"
   echo "The last 15 seconds or so before a hang or a power-off may be missing. More: docs/duet-usb.md in the gbos-duet repo."
 } > $M/README.txt
@@ -243,7 +252,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
   # Wi-Fi has never connected on the Duet (COMPAT.md #14): verbose Wi-Fi logging (the framework, and through it
   # wpa_supplicant) into logcat, and the connection state every minute. Bring-up only: off once Wi-Fi works.
   cmd wifi set-verbose-logging enabled >/dev/null 2>&1
-  while :; do { date -u; cmd wifi status; echo; ip -br addr; } > $D/net.txt 2>&1; sleep 60; done ) &
+  while :; do { date -u; cmd wifi status; echo; ip -br addr; } > $D/net.txt 2>&1
+    dumpsys wifi > $D/wifi-dumpsys.txt 2>&1; sleep 60; done ) &
 # FAT has no journal: flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up
 # anyway (logcat is capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.
 while :; do

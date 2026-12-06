@@ -688,3 +688,24 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   Tested in QEMU by killing it: init logs `Service 'gbos-logsave' (pid N) received SIGKILL`, the new start logs
   `start 2 ... the previous start died after: logging to ...` and writes a new folder that says so.
   `CONFIG_DETECT_HUNG_TASK=y` (120 s) would print a hang's stack at level 3.
+
+## Wi-Fi never connected; WPA3 settings for boot 6 (2026-12-06)
+
+- **Status corrected:** the user has never connected to a network from Googlebook OS. Boot 4's "Wi-Fi works" was the
+  network list. Boot 5: password entered, the network stayed "Saved" with no error. Scanning works, so the
+  driver (`ath10k_sdio`, QCA6174 over SDIO), `wlan0` and `wpa_supplicant` are up.
+- **The network:** WPA3-Personal (SAE), 2.4 and 5 GHz under one name. ChromeOS on the same Duet connects to it.
+- **Our supplicant** is the emulator vendor's: `wpa_supplicant v2.12-devel`, started by `init.ranchu.rc` as
+  `-Dnl80211 -iwlan0 -c/vendor/etc/wifi/wpa_supplicant.conf -g@android:wpa_wlan0`, with a 3-line config
+  (`disable_scan_offload=1`, `wowlan_triggers=any`, `ap_scan=1`). The kukui port, which connects on this chip,
+  runs it with `-O/data/vendor/wifi/wpa/sockets -dd` and a config with `pmf=1`, `sae_pwe=2`, `oce=1`,
+  `rsn_overriding=1`, `p2p_disabled=1` and more; it has no vendor Wi-Fi HAL, while ours keeps the emulator's
+  (`android.hardware.wifi-service`, declared in VINTF, so it stays).
+- **Boot 6 adds only `sae_pwe=2` and `pmf=1`:** SAE by hunting-and-pecking or hash-to-element (some WPA3 APs accept
+  only H2E; the default, 0, is H&P only), and management frame protection when offered (WPA3 networks get it
+  required per network from the framework). Not the rest of kukui's config: a key this binary didn't parse
+  would stop the supplicant, scanning included.
+- **Kernel side is ready:** `CRYPTO_CMAC`, `CCM`, `GCM`, `AES` built in (mac80211's BIP and CCMP need them; a module
+  couldn't be auto-loaded, `MODPROBE_PATH` aside), `regulatory.db` + `.p7s` in `/vendor/firmware`.
+- **If boot 6 still fails:** `wifi-dumpsys.txt` shows whether the framework thinks SAE is supported, and the
+  verbose logcat shows whether an SAE exchange even starts. A WPA2 phone hotspot is the control.

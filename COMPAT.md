@@ -33,7 +33,7 @@ Status words:
 | 3 | Dec 6 00:56 | Dec 5 (MTK\_IRQ off) | Kernel without interrupts; the stick never appeared; panic | `build/duet-logs/20261206-010955` (pstore) |
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
-| 6 | planned | Dec 6 10:01, logs that survive + GPU only + Wi-Fi diagnosis: `.img` sha256 `83b90a8a…9029a50f`, `.zst` `7e59b1f8…02143e91` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6.img`) | | `GBOS-LOGS` + `duet-logs.sh` |
+| 6 | planned | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | | `GBOS-LOGS` + `duet-logs.sh` |
 
 ## Features, ranked
 
@@ -52,7 +52,7 @@ Status words:
 | 11 | **Power button: sleep screen, power menu** | **Works** (boot 5) | Short press turns the screen off and on; long press opens the power menu; Restart from it works | – |
 | 12 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
 | 13 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
-| 14 | **Wi-Fi** | **Broken**: lists networks, never connects | The user (Dec 6): no boot has connected to a network; boot 4's "Wi-Fi works" was the network list. Boot 5: password entered, the network stays "Saved". Scanning works, so `ath10k_sdio`, `wlan0` and `wpa_supplicant` are up | Boot 6's logs (`wpa_supplicant`, `WifiService`, `ath10k` in kernel.txt) |
+| 14 | **Wi-Fi** | **Broken**: lists networks, never connects | The user (Dec 6): no boot has connected; boot 4's "Wi-Fi works" was the network list. Boot 5: password entered, the network stays "Saved". Scanning works, so `ath10k_sdio`, `wlan0` and `wpa_supplicant` are up. The user's network is **WPA3** (SAE), 2.4 and 5 GHz under one name, and ChromeOS connects to it. Our supplicant config was the emulator's (no `sae_pwe`, no `pmf`): boot 6 adds `sae_pwe=2` and `pmf=1`. Kernel crypto (CMAC, CCM, GCM) is built in; `regulatory.db` ships | Boot 6: home network (WPA3) and a WPA2 hotspot; the logs (`wpa_supplicant`, `WifiService`, `wifi-dumpsys.txt`, `ath10k` in kernel.txt) |
 | 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | – |
 | 16 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
 | 17 | **USB-C devices** (hub, Ethernet, storage) | The stick and the hub's PD charging **Work** (boot 5); the rest **Untested** | | The USB keyboard in Android |
@@ -112,16 +112,19 @@ read. This image's logger reports each step on the screen and restarts itself if
 2. **The logger:** each step goes to the kernel log at a level the screen shows, so expect three lines around
    6–10 s: `gbos-logsave: mounted ...`, `boot 1 ...`, `logging to ...`. It retries making the folder, and init
    starts it again later in the boot if it died.
-3. **Wi-Fi diagnosis:** verbose Wi-Fi logging (framework and supplicant, into logcat) and `net.txt` (Wi-Fi state
-   and addresses, every minute). No change to Wi-Fi itself yet.
-4. **No adb over the network** on the Duet (it was an open root shell to anyone on the same Wi-Fi).
+3. **Wi-Fi, WPA3:** the supplicant now allows WPA3's newer password method (`sae_pwe=2`, hash-to-element as well
+   as hunting-and-pecking) and management frame protection (`pmf=1`), as ChromeOS, AOSP's reference configs and
+   the kukui port do. The user's network is WPA3 on both bands.
+4. **Wi-Fi diagnosis:** verbose Wi-Fi logging (framework and supplicant, into logcat), `net.txt` (Wi-Fi state and
+   addresses) and `wifi-dumpsys.txt` (Android's whole Wi-Fi state), both rewritten every minute.
+5. **No adb over the network** on the Duet (it was an open root shell to anyone on the same Wi-Fi).
 
 Unchanged: the kernel (its command line now says `hardwareegl=mesa`), Wi-Fi drivers, touch and the rest.
 
 **Tests (by touch, once the setup screen is up):**
 1. **Smoothness:** as smooth as boot 5?
-2. **Wi-Fi, home network:** note its security (WPA2, WPA3 or mixed) and band, try to connect, and note the exact
-   message. Then open the network's settings › Privacy › **Use device MAC**, and try again.
+2. **Wi-Fi, home network** (WPA3, both bands): try to connect and note the exact message. If it doesn't
+   connect, open the network's settings › Privacy › **Use device MAC**, and try again.
 3. **Wi-Fi, phone hotspot** (WPA2, 2.4 GHz if the phone offers it): does it connect?
 4. **Brightness:** does the quick-settings slider dim the screen?
 5. **The hub:** does the USB keyboard type (e.g. the Wi-Fi password)? Does a monitor on its HDMI port show
@@ -133,8 +136,8 @@ Unchanged: the kernel (its command line now says `hardwareegl=mesa`), Wi-Fi driv
 1. On the Duet, in ChromeOS's console (VT2, as `chronos`), stick and USB keyboard on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot6.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be 7e59b1f81f1981e1a737bb3d2aec196d5c94fb86d0f8ac4c5bfa328e02143e91
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot6b.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be 2d5f23254d75790fe0f127c5470ae1fecf252df1705ddb9639ed3388cdf6d817
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
