@@ -18,8 +18,11 @@ IMG=${IMG:-$O/gbos-duet-usb.img}; SIZE_MB=${SIZE_MB:-14336}; LOGS_MB=${LOGS_MB:-
 # their offsets when system or vendor grow, and every mkfs gets fixed ids, hash seed and timestamps. Two builds
 # then differ only inside super and KERN-A. That keeps a QEMU first boot reusable across rebuilds (run_qemu.sh
 # WARM=1), and later lets the Duet's stick be updated partition by partition.
-FIXED_TIME=1767225600   # 2026-01-01 00:00 UTC
+# The GPT GUIDs and the FIT timestamp are fixed too, so the whole image is reproducible: an update for a stick that
+# already has an older build only needs the MiB blocks that differ (KERN-A and parts of super).
+FIXED_TIME=1767225600; export SOURCE_DATE_EPOCH=$FIXED_TIME   # 2026-01-01 00:00 UTC; mkimage honours it
 U_META=8a6b0c2e-1d4f-4c8a-9e21-6b7d3f0a5c11; U_DATA=3f9e2d71-5b8c-4a06-b3d4-0c1e7f9a2b55
+U_DISK=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b3c01; U_PART=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b3c1   # partition N: ${U_PART}N
 rm -rf $W; mkdir -p $W
 DTB=$K/arch/arm64/boot/dts/mediatek
 for f in $K/arch/arm64/boot/Image $DTB/mt8183-kukui-krane-sku176.dtb $DTB/mt8183-kukui-krane-sku0.dtb $O/initrd-gbos.img; do
@@ -76,7 +79,8 @@ E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L metadata -U $U_META -E hash_s
 rm -f $IMG; truncate -s ${SIZE_MB}M $IMG
 sgdisk -Z $IMG >/dev/null
 sgdisk -n1:1M:+64M -t1:7f00 -c1:KERN-A -n2:0:+1M -c2:vbmeta -n3:0:+${SS}M -c3:super -n4:0:+16M -c4:metadata \
-  -n5:0:-${LOGS_MB}M -c5:userdata -n6:0:0 -t6:0700 -c6:gbos_logs $IMG >/dev/null
+  -n5:0:-${LOGS_MB}M -c5:userdata -n6:0:0 -t6:0700 -c6:gbos_logs \
+  -U $U_DISK $(for i in 1 2 3 4 5 6; do printf -- '-u%s:%s%s ' $i $U_PART $i; done) $IMG >/dev/null
 cgpt add -i 1 -P 15 -T 15 -S 1 $IMG          # bootable: priority 15, marked successful
 st(){ sgdisk -i $1 $IMG | awk '/First sector/{print $3}'; }
 dd if=$W/kpart of=$IMG bs=512 seek=$(st 1) conv=notrunc status=none
