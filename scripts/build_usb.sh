@@ -13,7 +13,13 @@
 # kernel/out (kernel.sh build), kernel/cmdline-duet.txt.
 set -euo pipefail
 G=~/gbos-duet; B=$G/build; O=$B/out; K=$G/kernel/out; E=$G/dl/emu/arm64-v8a; DK=/usr/share/vboot/devkeys
-IMG=${IMG:-$O/gbos-duet-usb.img}; SIZE_MB=${SIZE_MB:-14336}; LOGS_MB=${LOGS_MB:-1024}; W=$O/usb
+IMG=${IMG:-$O/gbos-duet-usb.img}; SIZE_MB=${SIZE_MB:-14336}; LOGS_MB=${LOGS_MB:-1024}; SUPER_MB=${SUPER_MB:-7168}; W=$O/usb
+# Reproducible layout and filesystems: super has a fixed size (SUPER_MB), so metadata, userdata and gbos_logs keep
+# their offsets when system or vendor grow, and every mkfs gets fixed ids, hash seed and timestamps. Two builds
+# then differ only inside super and KERN-A. That keeps a QEMU first boot reusable across rebuilds (run_qemu.sh
+# WARM=1), and later lets the Duet's stick be updated partition by partition.
+FIXED_TIME=1767225600   # 2026-01-01 00:00 UTC
+U_META=8a6b0c2e-1d4f-4c8a-9e21-6b7d3f0a5c11; U_DATA=3f9e2d71-5b8c-4a06-b3d4-0c1e7f9a2b55
 rm -rf $W; mkdir -p $W
 DTB=$K/arch/arm64/boot/dts/mediatek
 for f in $K/arch/arm64/boot/Image $DTB/mt8183-kukui-krane-sku176.dtb $DTB/mt8183-kukui-krane-sku0.dtb $O/initrd-gbos.img; do
@@ -62,9 +68,9 @@ KP=$(( ($(stat -c %s $W/kpart) >> 20) + 1 )); echo "kpart ${KP} MiB (FIT $(( $(s
 
 # 2. super, metadata
 args=(); for p in system system_ext product vendor system_dlkm; do args+=("$p=$B/parts/$p.img"); done
-python3 -I $G/scripts/lpmake.py $W/super.img "${args[@]}"
-SS=$(( ($(stat -c %s $W/super.img) + (1<<20) - 1) >> 20 ))
-mkfs.ext4 -q -F -L metadata $W/metadata.img 16M
+SUPER_SIZE=$((SUPER_MB << 20)) python3 -I $G/scripts/lpmake.py $W/super.img "${args[@]}"
+SS=$SUPER_MB
+E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L metadata -U $U_META -E hash_seed=$U_META $W/metadata.img 16M
 
 # 3. disk
 rm -f $IMG; truncate -s ${SIZE_MB}M $IMG
@@ -80,19 +86,26 @@ dd if=$W/metadata.img of=$IMG bs=1M seek=$(( $(st 4)/2048 )) conv=notrunc status
 # gbos_logs: FAT32 sized to the partition (type "basic data", so ChromeOS, Windows and macOS mount it)
 [ $(( $(st 6) % 2048 )) = 0 ] || { echo "gbos_logs doesn't start on a MiB boundary" >&2; exit 1; }
 n6=$(sgdisk -i 6 $IMG | awk '/Partition size/{print $3}'); rm -f $W/logs.img; truncate -s $((n6*512)) $W/logs.img
-mkfs.fat -F 32 -n GBOS-LOGS $W/logs.img >/dev/null
+mkfs.fat -F 32 -n GBOS-LOGS --invariant $W/logs.img >/dev/null
 # Android's fsck_msdos (BSD) reads FSInfo as two sectors and wants 0x55AA at the end of both, as Windows formats
 # it; dosfstools leaves the second (sector 2, backup 8) blank, and fsck then reports "Invalid signature in fsinfo
 # block" on every check
 [ "$(xxd -s 48 -l 4 -p $W/logs.img)" = 01000600 ] || { echo "FAT32 FSInfo/backup not at 1/6" >&2; exit 1; }
 for sec in 2 8; do printf '\x55\xaa' | dd of=$W/logs.img bs=1 seek=$((sec*512 + 510)) conv=notrunc status=none; done
 dd if=$W/logs.img of=$IMG bs=1M seek=$(( $(st 6)/2048 )) conv=notrunc,sparse status=none
+# What a saved QEMU first boot depends on (run_qemu.sh WARM=1): the layout, the filesystems the guest uses in
+# place (metadata, gbos_logs) and the system partitions' content. vendor, system_dlkm and the kernel may change.
+{ sgdisk -p $IMG | sed -n '/^Number/,$p'
+  echo "metadata $(sha256sum < $W/metadata.img | cut -c1-64)"; echo "gbos_logs $(sha256sum < $W/logs.img | cut -c1-64)"
+  for p in system system_ext product; do echo "$p $(cat $B/parts/$p.manifest 2>/dev/null || echo unknown)"; done
+} > $W/state.txt
 rm -f $W/super.img $W/metadata.img $W/logs.img
 # userdata must carry an ext4 superblock, as on the QEMU disk. Android then formats it inside dm-default-key on first
 # boot. All zeros sends fs_mgr down the "mount existing" path instead ("No magic", "read_key failed in mountFstab"),
 # init can't mount /data and reboots to the bootloader, forever. Made in place (offset, no discard) so the image stays sparse.
 s5=$(st 5); n5=$(sgdisk -i 5 $IMG | awk '/Partition size/{print $3}')
-mkfs.ext4 -q -F -O encrypt,verity,quota -L userdata -b 4096 -E offset=$((s5*512)),nodiscard $IMG $((n5/8))
+E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -O encrypt,verity,quota -L userdata -b 4096 -U $U_DATA \
+  -E offset=$((s5*512)),nodiscard,hash_seed=$U_DATA $IMG $((n5/8))
 [ "$(xxd -p -s $((s5*512 + 1080)) -l 2 $IMG)" = 53ef ] || { echo "no ext4 superblock on userdata" >&2; exit 1; }
 cgpt show $IMG | sed -n '1,40p'
 echo "KERN-A partition UUID: $(sgdisk -i 1 $IMG | awk '/unique GUID/{print tolower($4)}')"

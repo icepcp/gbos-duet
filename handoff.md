@@ -152,7 +152,10 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - `libdesktop_power_jni` plus its Rust dylibs.
    - Mica's extra permission and sysconfig files, minus the strict-signature list.
    - framework-res re-signed with the AOSP test platform key, and the cert checked.
-3. `scripts/rebuild.sh` packs each `build/stage/<p>` into ext4 under `build/parts/`, then calls `build_qemu_disk.sh`:
+3. `scripts/rebuild.sh` packs each `build/stage/<p>` into ext4 under `build/parts/`, then calls `build_qemu_disk.sh`.
+   A partition is repacked only when its staged tree changed (fingerprint of names, sizes, mtimes, modes, owners,
+   links and SELinux labels in `build/parts/<p>.manifest`; `FORCE=1` repacks all). Usually that's vendor alone, so
+   a rebuild takes seconds instead of 1.5 minutes. The default disk:
    - Builds `super` with `lpmake.py`.
    - Writes a single GPT disk with vbmeta, super, metadata and userdata partitions.
    - Builds an initrd whose fstab points at `/dev/block/by-name/*` and contains the host adb key.
@@ -186,6 +189,12 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - The partitions come from `build/parts` and `initrd-gbos.img`; the kernel from `kernel/out`.
    - Partition 6, `gbos_logs`, is an empty FAT32 (label `GBOS-LOGS`, `LOGS_MB`, default 1 GiB) at the end of the
      disk, for `gbos-logsave`. userdata stays partition 5.
+   - **Reproducible layout (Dec 6):** super has a fixed size (`SUPER_MB`, default 7 GiB; the partitions need about
+     5.7 GiB), so metadata, userdata and gbos\_logs keep their offsets when system or vendor grow. The mkfs calls
+     use fixed UUIDs, hash seeds and timestamps (`mkfs.fat --invariant`). Two builds from the same parts differ
+     only in the GPT's random GUIDs and KERN-A's FIT timestamp, which the guest never writes. `build/out/usb/state.txt`
+     records what a saved QEMU first boot depends on: the partition table, the metadata and gbos\_logs filesystems,
+     and the system, system\_ext and product fingerprints. Vendor, system\_dlkm and the kernel aren't in it.
    - The kpart is a FIT (lz4 Image, uncompressed ramdisk, both krane DTBs), signed with the vboot developer keys
      from `vboot-kernel-utils`.
 7. `GUEST=usb setsid scripts/run_qemu.sh &` boots that image file the way the Duet would:
@@ -193,8 +202,17 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - The disk is on virtio-scsi, like a USB stick.
    - A first boot formats userdata, so it takes as long as a cold boot.
    - It runs on a qcow2 overlay (`build/out/usb-test.qcow2`), so the image stays pristine for writing to a stick.
-     Each run starts a fresh overlay, so it's always a first boot. `OVERLAY_KEEP=1` resumes the last one instead
-     (a warm boot).
+     Each run starts a fresh overlay, so it's always a first boot. `OVERLAY_KEEP=1` resumes the last one instead.
+   - **Warm boots (`WARM=1`, Dec 6):** after a cold boot reaches `boot_completed`, `scripts/qemu_stop.sh` shuts the
+     guest down from inside and `scripts/qemu_warm_save.sh` keeps the overlay as `build/out/warm/usb-warm.qcow2`,
+     with a copy of `state.txt`. `WARM=1 GUEST=usb setsid scripts/run_qemu.sh &` then starts a new overlay on top
+     of that saved first boot, as long as `state.txt` still matches. New vendor files and a new kernel show
+     through, because the guest never writes super. The boot image and app compilation are already done, along
+     with the userdata format and the setup of the encryption key. When the state doesn't match, it says what
+     differs and boots cold. Changes to system, system\_ext or product need a cold boot and a new save.
+   - `scripts/qemu_wait.sh '<guest shell condition>' [timeout] [poll]` waits until the condition holds in the
+     guest (over the serial shell), e.g. `'[ "$(getprop sys.boot_completed)" = 1 ]'` or
+     `'pidof gbos-hwcheck'`. Run it in the background and stop QEMU as soon as the change is verified.
 8. On the Duet: follow `docs/duet-usb.md`.
 
 **Inspecting the guest:**
@@ -354,8 +372,14 @@ product is 1.9 GB, system 1.0 GB.
    less to download, write and read from the stick at boot. The kernel already has `EROFS_FS_ZIP`.
 4. **Flash from the Duet itself:** download in ChromeOS and write the stick from VT2, with no second computer. It
    needs a decompressor that ChromeOS has (check `zstd`, `xz`, `gzip`).
-5. **QEMU test tiers:** a 2-minute smoke boot (init, our services, the log partition) for vendor-script changes;
-   the 23-minute full boot only for framework or data-path changes.
+5. **QEMU test tiers (done, Dec 6):** a cold boot is about 1,370 s, of which about 1,100 s is first-boot
+   compilation: odrefresh builds the boot image for 340 s, and dexopt verifies every app for 760 s. Warm boots
+   (`WARM=1`, see "Duet live USB" step 7) skip both. Tiers: *smoke* (stop as soon as the change shows, often
+   under 2 minutes); *warm* (needs `boot_completed`); *cold* only when system, system\_ext or product change.
+   The user gets the image after the smoke test, and the full test runs while they download and flash it.
+   KVM doesn't help: it only accelerates guests of the host's own architecture. This host is arm64 without
+   `/dev/kvm`, the cloud offers KVM only on x86\_64 VMs, and an x86\_64 host with KVM would still emulate the
+   arm64 guest with TCG. More cores on this Arm VM do help (MTTCG, dex2oat threads).
 6. **`scripts/triage.py`:** turns a `GBOS-LOGS` boot folder into a de-duplicated error list and diffs it against
    the last boot's, so COMPAT.md updates take minutes.
 7. **Archive every hardware-tested image**, so a known-good fallback always exists.

@@ -524,3 +524,49 @@ Looked at how other ROMs for this tablet are put together, to reuse what they al
   authorized connected and got a shell. adbd listens on :5555 on every interface, so with Wi-Fi working on the
   Duet, anyone on the same network gets root (`adb root`, userdebug). `docs/duet-usb.md` warns; the fix is a
   handoff item.
+
+## QEMU test speed (2026-12-06)
+
+The user asked to cut the wait for QEMU tests (about 23 minutes per first boot), and whether an x86\_64 VM with
+KVM would help.
+
+**KVM:** no. KVM only accelerates guests of the host's own architecture. Our guest is arm64 (the Duet's code), so
+an x86\_64 host would still run it under TCG, and moving would mean re-setting the build host for nothing. This
+arm64 host has no `/dev/kvm`. An arm64 host with KVM would run the guest near native speed, but the guest would
+then see the host CPU's ARMv8.2+ features, and the ARMv8.0 check would rest on the Duet and `unguarded.sh` alone.
+More vCPUs on this Arm VM help directly (MTTCG; dex2oat and dexopt run on all cores).
+
+**Where a cold `GUEST=usb` boot spends its time** (06:15 build, logs from its `GBOS-LOGS`):
+
+| Guest time (s) | What |
+| --- | --- |
+| 0–13 | kernel, first-stage init, early services |
+| 16–34 | vold formats the encrypted userdata (first boot only; 13.5 s of it is the format) |
+| 45–386 | odsign → odrefresh compiles the boot image and system\_server jars (`Missing file: /system/framework/arm64/boot.oat`) |
+| 393–435 | zygote start, class preload (30 s) |
+| 444–496 | PackageManager scans (system scan 45 s) |
+| 510–1,268 | first-boot dexopt of every app, filter `verify` (`pm.dexopt.first-boot`) |
+| 1,269–1,335 | activity manager ready → boot animation done |
+
+About 1,100 of the 1,335 s are compilation. A finished first boot keeps all of it in `/data`: the boot image under
+`/data/misc/apexdata/com.android.art/dalvik-cache`, app vdex/odex in `/data/dalvik-cache`. Hence warm boots.
+
+**Why the system has no boot image:** mica's own `system_a.img` does ship one (`framework/arm64/boot*.art/oat`,
+`framework/oat/arm64/services.odex`), but it is Cortex-A55 code with LSE atomics, so `hybrid.sh` drops all
+preopt. The guest's ART compiles with `dalvik.vm.isa.arm64.variant=generic`, `features=default`: plain
+ARMv8.0. Code compiled under QEMU would therefore run on the Duet as well.
+
+**Warm boots, built (`WARM=1`):**
+- `lpmake.py` takes `SUPER_SIZE`, and `build_usb.sh` fixes super at 7 GiB (`SUPER_MB`), so the partitions after
+  super keep their offsets.
+- mkfs is reproducible: fixed `-U`, `-E hash_seed=` and `E2FSPROGS_FAKE_TIME` for metadata and userdata, and
+  `mkfs.fat --invariant`. Checked: two builds from the same parts are byte-identical in vbmeta, super, metadata,
+  userdata and gbos\_logs. Only the GPT (random GUIDs) and KERN-A (FIT timestamp) differ, and the guest writes
+  neither.
+- `rebuild.sh` repacks a partition only when its staged tree's fingerprint changed (`build/parts/<p>.manifest`).
+  A full repack takes 93 s; a vendor-only change takes seconds. Before, every build rewrote all 5.7 GB.
+- `build/out/usb/state.txt` (the partition table, the metadata and gbos\_logs hashes, and the system, system\_ext
+  and product fingerprints) must match the saved boot's copy, or `run_qemu.sh` boots cold and prints the diff.
+- The tested 06:48 image is archived as `build/out/archive/gbos-duet-usb-20261206-0648.img` (sha256 of the raw
+  image `4b7017a0c0853a5c...`). Its saved first boot doesn't fit the new 7 GiB super layout, so a new cold boot
+  seeds the warm state.

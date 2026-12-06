@@ -21,7 +21,19 @@ if [ "${GUEST:-}" = usb ]; then
     -e "s/%U/$U/" $HOME/gbos-duet/kernel/cmdline-duet.txt) ${EXTRA_CMDLINE:-}"
   # Boot a throwaway copy-on-write overlay, never the image itself: a boot formats userdata and stores a metadata
   # key, and the image must stay pristine for the stick. (OVERLAY_KEEP=1 resumes the previous overlay.)
-  OV=$O/usb-test.qcow2; [ "${OVERLAY_KEEP:-0}" = 1 ] && [ -s $OV ] || { rm -f $OV; qemu-img create -q -f qcow2 -b $IMG -F raw $OV; }
+  # WARM=1: put the overlay on top of a saved, completed first boot (scripts/qemu_warm_save.sh) instead of the bare
+  # image, which skips the ~18 minutes of first-boot compilation (boot image + app verification). Only when
+  # build/out/usb/state.txt (build_usb.sh) matches the saved one: same layout, same metadata/gbos_logs filesystems,
+  # same system, system_ext and product content. vendor, system_dlkm and the kernel may differ.
+  OV=$O/usb-test.qcow2; WB=$O/warm/usb-warm.qcow2
+  if [ "${OVERLAY_KEEP:-0}" = 1 ] && [ -s $OV ]; then :
+  elif [ "${WARM:-0}" = 1 ] && [ -s $WB ] && cmp -s $O/warm/state.txt $O/usb/state.txt; then
+    rm -f $OV; qemu-img create -q -f qcow2 -b $WB -F qcow2 $OV; echo "run_qemu: warm boot (saved first boot of $(cat $O/warm/saved-at.txt 2>/dev/null))" >&2
+  else
+    [ "${WARM:-0}" = 1 ] && { echo "run_qemu: WARM=1 but the saved first boot doesn't fit this image, cold boot:" >&2
+      diff $O/warm/state.txt $O/usb/state.txt >&2 || true; }
+    rm -f $OV; qemu-img create -q -f qcow2 -b $IMG -F raw $OV
+  fi
   DRIVE="-drive if=none,id=d0,file=$OV,format=qcow2,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
 fi
 rm -f $O/serial.sock $O/mon.sock

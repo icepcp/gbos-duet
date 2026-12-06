@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Minimal lpmake (LP metadata v10.0, 1 slot, no slot suffixes).
-lpmake.py OUT.img name=path.img [name=path.img ...]   -> raw super image sized to fit (+64MiB)"""
+lpmake.py OUT.img name=path.img [name=path.img ...]   -> raw super image sized to fit (+64MiB)
+SUPER_SIZE=<bytes> in the environment fixes the super device size instead (error if the partitions don't fit), so
+the partitions after super keep their offsets from one build to the next."""
 import hashlib, struct, sys, os
 MAXMETA, SLOTS, BS, ALIGN = 65536, 1, 4096, 1 << 20
 parts = [a.split('=', 1) for a in sys.argv[2:]]
@@ -12,6 +14,11 @@ for i, (n, p) in enumerate(parts):
     pents.append(n.encode().ljust(36, b'\0') + struct.pack('<IIII', 1, i, 1, 0))
     off = (off + sz + ALIGN - 1) // ALIGN * ALIGN
 total = off + (64 << 20)
+if os.environ.get('SUPER_SIZE'):
+    fixed = int(os.environ['SUPER_SIZE'])
+    if fixed < total:
+        sys.exit('lpmake: partitions need %d MiB, SUPER_SIZE is %d MiB' % (total >> 20, fixed >> 20))
+    total = fixed
 groups = [b'default'.ljust(36, b'\0') + struct.pack('<IQ', 0, 0)]
 bdev = [struct.pack('<QIIQ', first // 512, 0, 0, total) + b'super'.ljust(36, b'\0') + struct.pack('<I', 0)]
 P, E, G, B = b''.join(pents), b''.join(exts), b''.join(groups), b''.join(bdev)
