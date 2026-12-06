@@ -709,3 +709,23 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   couldn't be auto-loaded, `MODPROBE_PATH` aside), `regulatory.db` + `.p7s` in `/vendor/firmware`.
 - **If boot 6 still fails:** `wifi-dumpsys.txt` shows whether the framework thinks SAE is supported, and the
   verbose logcat shows whether an SAE exchange even starts. A WPA2 phone hotspot is the control.
+
+## Boot 6 on the Duet: Wi-Fi works; the logs vanish again (2026-12-06)
+
+- **Wi-Fi connects** to the user's WPA3 network after adding `sae_pwe=2` and `pmf=1` (previous section).
+- **The logs:** `duet-logs.sh` after the Restart caught pstore's console record for the whole session (104 KB, level
+  ≤ 3 after early-init, so it includes the logger's new level-3 steps):
+  `8.909 gbos-logsave: mounted /dev/block/sda6`, `8.960 boot 1 (next-boot.txt now 2)`,
+  `9.023 logging to /mnt/gbos_logs/boot-00001_20261206-104712`. No I/O, SCSI, FAT or USB errors in 486 s. The
+  Restart (`userrequested`) unmounted `/data` (dm-5) and `/metadata` (sda4), then `sync()`; the FAT isn't in
+  init's unmount list (mounted by the logger at `on init`), but `sync()` writes every superblock and block device.
+  ChromeOS then showed `GBOS-LOGS` **empty** (`ls -a`: only `.` and `..`), not even `README.txt`, whereas boot 5
+  at least kept the first three files.
+- The stick: 128 GB (250069679 sectors), `No Caching mode page found` / `Assuming drive cache: write through`, so
+  the kernel never sends it SYNCHRONIZE CACHE, not even at shutdown. ChromeOS auto-mounts both `GBOS-LOGS` and
+  Android's `metadata` (ext4) partition from it.
+- Next: raw copies of `sda6` (is the log text on the medium at all?) and `sda4` (do Android's ext4 writes survive?).
+  If no Android write survives, the stick (or its power during the Duet's reboot) is the suspect; if only the FAT's
+  do, the logger or the FAT.
+- Also seen: setup asks to update and the check says up to date (no update path; COMPAT #22); Privacy policy and
+  Terms (web pages) make the screen flicker (COMPAT #25), with nothing on the console.
