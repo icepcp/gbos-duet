@@ -195,43 +195,21 @@ sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/p
 #    the USB image under QEMU); without it (QEMU's own disk) it exits at once.
 #    It was FAT32 until boot 7: on the Duet's boots 5 and 6 nothing Android wrote to it through the mounted FAT
 #    reached the stick (boot 6: byte for byte as built, apart from fsck_msdos's own write), while Android's ext4
-#    /metadata on the same stick kept everything (notes/FINDINGS.md). So now ext4, a small copy of each boot on
-#    /metadata as the control, and probes that read the stick back.
+#    /metadata on the same stick kept everything (notes/FINDINGS.md). Boot 7 made it ext4, and the whole session
+#    survived; its backup copy on /metadata and its read-back probes then went (the user: once the new feature
+#    works, remove the old one).
 sudo tee $SV/bin/gbos-logsave.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet (scripts/vendor.sh step 8): keep each boot's logs on the stick's GBOS-LOGS partition (ext4).
 # init starts this at on init, post-fs-data and boot completed. A start while it runs does nothing, so the later
 # ones only act if an earlier one died. Each step goes to the kernel log at level 3 (the panel, and pstore's
 # console record after a warm reboot), and /dev/.gbos-logsave keeps the last step for a later start to report.
-#
-# Boots 5 and 6 on the Duet lost everything written to the old FAT32 GBOS-LOGS, although the logger ran all
-# session, while /metadata (ext4) on the same stick kept Android's writes. Until that is understood:
-#  - a small copy of each boot goes to /metadata/gbos-logs (steps, probes, kernel log, logcat warnings and errors;
-#    about 2.5 MiB, newest boot only): the place known to keep writes, as the control;
-#  - probes: write a fresh line, sync, drop the page cache, read it back, so the data comes from the stick itself.
-#    "ok" means the stick returned it then; if it's gone in ChromeOS afterwards, the stick lost it at the reboot.
-#    Results at level 3 and in probes.txt on both partitions. Probes run after mounting, at boot completed,
-#    every 10 minutes and when init stops this service at shutdown.
-P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave; X=/metadata/gbos-logs
+P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave
 umask 022   # files 644, folders 755: ChromeOS's Files app reads them as chronos
 K() { echo "<$1>gbos-logsave: $2" > /dev/kmsg; }
-step() { echo "$*" > $ST; K 3 "$*"; [ -d $X ] && echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $X/steps.txt; }
+step() { echo "$*" > $ST; K 3 "$*"; }
 up() { cut -d' ' -f1 /proc/uptime; }
-probe() { # $1 directory, $2 its name, $3 when
-  [ -d "$1" ] || return
-  s="probe $3, $(date -u +%H:%M:%S) UTC, uptime $(up) s, $$-$RANDOM"
-  echo "$s" > $1/probe.txt; sync; echo 1 > /proc/sys/vm/drop_caches   # page cache only: quick (init allows 3 s at shutdown)
-  r=$(cat $1/probe.txt 2>&1)
-  if [ "$r" = "$s" ]; then r=ok; else r="LOST: read back \"$(echo "$r" | head -c 80)\""; fi
-  K 3 "probe $2 ($3): $r"; echo "$(date -u +%T) up $(up) s, $3: $r" >> $1/probes.txt; sync
-}
 run=$(( $(cat $ST.runs 2>/dev/null || echo 0) + 1 )); echo $run > $ST.runs
-# The copy on /metadata (mounted by first-stage init, so already there): this boot only, plus the previous
-# boot's steps and probes. Only with 5 MiB free, so vold's keys there never run short.
-if [ $run = 1 ] && grep -q ' /metadata ' /proc/mounts; then
-  rm -rf $X.prev; [ -d $X ] && { mkdir $X.prev; mv $X/steps.txt $X/probes.txt $X.prev/ 2>/dev/null; rm -rf $X; }
-  set -- $(df -k /metadata | tail -n 1); [ "${4:-0}" -gt 5120 ] && mkdir -m 755 $X
-fi
 [ $run = 1 ] || step "start $run at $(up) s: the previous start died after: $(cat $ST 2>/dev/null)"
 i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
 [ -b $P ] || { step "no $P: no logs on the stick this boot"; exit 0; }
@@ -251,8 +229,6 @@ step "mounted $(readlink -f $P) on $M"
   echo "  logcat.txt                Android's log (main, system, crash, events); older parts in logcat.txt.1 to .8"
   echo "  props-boot-completed.txt  Android's properties once it reports boot completed (missing: it never did)"
   echo "  pstore-previous-boot/     what the boot BEFORE this one left in RAM (pstore), if it ended in a warm reboot"
-  echo "  probes.txt                whether the stick returned what was just written: after mounting, at boot completed, every 10 min, at shutdown"
-  echo "A copy of the newest boot's essentials is on the stick's metadata partition, gbos-logs/."
   echo "The last 15 seconds or so before a hang or a power-off may be missing. More: docs/duet-usb.md in the gbos-duet repo."
 } > $M/README.txt
 n=$(cat $M/next-boot.txt 2>/dev/null); case "$n" in ''|*[!0-9]*) n=1;; esac
@@ -267,35 +243,22 @@ set -- $M/boot-*; while [ $# -gt $KEEP ]; do rm -rf "$1"; shift; done
 { echo "boot $n, started $(date -u)"; [ $run = 1 ] || echo "(logger start $run: the earlier one died; see gbos-logsave in kernel.txt)"
   uname -a; echo; cat /proc/cmdline; echo
   tr '\0' ' ' < /proc/device-tree/compatible; echo; } > $D/info.txt 2>&1
-[ -d $X ] && cp $D/info.txt $X/
 dmesg -w > $D/kernel.txt 2>&1 &
 ( while :; do logcat -b main,system,crash,events -v threadtime -f $D/logcat.txt -r 8192 -n 8 2>/dev/null; sleep 2; done ) &
-# (plus setup's and GmsCore checkin's decisions, logged at info: "Requesting checkin", "Check required OTA",
-# "Skip checkin since NETWORK_SKIPPED"; setup finishing is boot 7's goal)
-[ -d $X ] && ( while :; do logcat -b main,system,crash -v threadtime '*:W' SetupWizard:I DesktopSetupWizard:I \
-  PixelSetupWizard:I Checkin:I -f $X/logcat-w.txt -r 256 -n 3 2>/dev/null; sleep 2; done ) &
 ( i=0; while ! grep -q ' /sys/fs/pstore ' /proc/mounts && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
   if ls /sys/fs/pstore/* >/dev/null 2>&1; then mkdir $D/pstore-previous-boot; cp /sys/fs/pstore/* $D/pstore-previous-boot/; fi ) &
-probe $D GBOS-LOGS start; probe $X metadata start
 ( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; getprop > $D/props-boot-completed.txt
   { echo; echo "Booted after $(up) s. SurfaceFlinger draws with (ro.hardware.egl=$(getprop ro.hardware.egl)):"
     dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'; } >> $D/info.txt
-  [ -d $X ] && cp $D/info.txt $X/
-  probe $D GBOS-LOGS "boot completed"; probe $X metadata "boot completed" ) &
-# The kernel log's copy on /metadata: the whole ring buffer (log_buf_len=2M on the Duet's command line), capped.
-snap() { [ -d $X ] && dmesg 2>/dev/null | tail -c 1500000 > $X/kernel.txt; }
-# Shutdown: init stops services with SIGTERM before it unmounts. Save, flush, and check one last time.
-# init SIGKILLs a service still running 3 s after the SIGTERM (QEMU: the old order, snapshot first, got cut off).
-bye() { step "stopping at $(up) s (shutdown or reboot)"; probe $D GBOS-LOGS shutdown; probe $X metadata shutdown; snap; exit 0; }
+  ) &
+# Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
+bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
 trap bye TERM
 # Flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up anyway (logcat is
 # capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.
-k=0
 while :; do
   sleep 15 & wait $!   # (wait, so a SIGTERM runs bye at once)
-  k=$((k + 1)); sync; chmod -R a+rX $D $X 2>/dev/null   # logcat makes its files 640
-  [ $((k % 4)) = 0 ] && snap
-  [ $((k % 40)) = 0 ] && { probe $D GBOS-LOGS "every 10 min"; probe $X metadata "every 10 min"; }
+  sync; chmod -R a+rX $D 2>/dev/null   # logcat makes its files 640
   set -- $(df -k $M | tail -n 1)
   if [ "${4:-0}" -lt 65536 ]; then set -- $M/boot-*; [ $# -gt 1 ] && rm -rf "$1"; fi
 done

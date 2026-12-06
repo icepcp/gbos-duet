@@ -34,7 +34,7 @@ Status words:
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
-| 7 | planned | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | | |
+| 7 | Dec 6 14:26 | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | **Setup finished** (Wi-Fi skipped). The logs survived (ext4; every probe "ok"). Wi-Fi connected after setup; HDMI works. ~3 min after going online, SystemUI crash-looped (SIGILL in its TFLite library, #25) until the screen stayed black; Restart from the power menu | `build/duet-logs/boot7` |
 
 ## Features, ranked
 
@@ -57,15 +57,15 @@ Status words:
 | 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | – |
 | 16 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
 | 17 | **USB-C devices** (hub, Ethernet, storage) | The stick and the hub's PD charging **Work** (boot 5); the rest **Untested** | | The USB keyboard in Android |
-| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | A monitor on the hub's HDMI port |
+| 18 | **External display over USB-C** | **Works** (boot 7: "hdmi works", the user) | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most. Seen on the hub's HDMI port | Resolution and audio over HDMI later |
 | 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
 | 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
 | 21 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
 | 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL. New versions come as new images. Setup's update check loops (#26) | After the eMMC install |
 | 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | About 3 min from the USB boot to setup on boot 5's first boot. The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
-| 24 | **Logs on the stick** (`GBOS-LOGS`) | **Broken** on the Duet (boots 5, 6); works in QEMU | Boot 6: the console (pstore) shows the logger mounting `sda6` and logging all session, with no I/O, FAT or USB errors and a clean Restart, yet the raw copy of `sda6` is the image byte for byte apart from `fsck_msdos`'s own write. Android's ext4 `/metadata` on the same stick kept its writes, up to 6 s before the reboot. QEMU's disk is virtio-scsi, not usb-storage, so it couldn't catch this (notes/FINDINGS.md) | Boot 7: `GBOS-LOGS` is ext4, a small copy of each boot goes to `/metadata`, and the logger checks that the stick returns what it wrote (`probes.txt`) |
-| 25 | **Web pages in setup** (Privacy policy, Terms) | **Broken** (boot 6) | The screen flickers: black ~1 s, picture ~3 s, repeating. No kernel error (GPU, display) on the console. Likely WebView's GPU path on Mesa, or SurfaceFlinger restarting | Needs the logs (#24) |
-| 26 | **Finishing setup** | **Blocker** (boot 6) | Once online, setup says an update is available; "Get updates" opens the updater, which says the system is up to date; back in setup, the same screen, with no way past. `ro.setupwizard.require_network=any` rules out setting up offline. The product partition is a Dell `mica` release build (`CL3B.260622.273.R1`, user/release-keys) and the system a generic desktop build (`CLE3.260929.004`, userdebug): so Google's checkin sees a real Googlebook on its factory build and requires an update that nothing here can (or should) install (notes/FINDINGS.md) | Boot 7: mica's `ro.setupwizard.require_network=any` removed, so setup can skip the network step, and with it the checkin and the update check; Wi-Fi and the Google account after setup |
+| 24 | **Logs on the stick** (`GBOS-LOGS`) | **Fixed** (boot 7 image) | Boots 5 and 6 lost every write made through the mounted FAT32 partition (cause unknown). Boot 7 made it ext4: the whole session survived, and every probe (start, boot completed, every 10 min, shutdown) read back "ok", on the stick's partition and in the `/metadata` copy | Boot 8's image drops the `/metadata` copy and the probes (one logger, not two) |
+| 25 | **SystemUI crash loop once online** (was "web pages flicker", boot 6) | **Blocker**; fix in the boot 8 image, tested under QEMU | Boot 7: ~3 min after Wi-Fi connected, SystemUI died every ~2.5 s with SIGILL (`ldaprb`, ARMv8.3) in mica's TensorFlow Lite, loading the back gesture's on-device model. Google's servers switch that model on (DeviceConfig `systemui/use_back_gesture_ml_model`) once the device is online, so QEMU never hit it. Boot 6's flicker came with turning Wi-Fi on (the user): very likely the same. Fix: the same TFLite version (2.11.0) from Maven Central, built for ARMv8.0; under QEMU it runs SystemUI's model where mica's dies (FINDINGS, "Boot 7 on the Duet") | Boot 8: online for 10+ min, no restarts; back swipe from either edge |
+| 26 | **Finishing setup** | **Fixed** (boot 7 image), offline | Online, setup required an update that can't be installed here (boot 6: the device presents itself as a Dell mica on its factory build). Boot 7 removed `ro.setupwizard.require_network=any`, so Wi-Fi can be skipped; setup reached the desktop. Online setup still loops | A newer mica fingerprint may end the loop (see #22 and the update plan in `handoff.md`) |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 | – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
@@ -80,6 +80,8 @@ list comes from boot 5's logs.
 | `dlkm_loader: Failed to insmod ...` + abort and backtrace | **Fixed** (Dec 6 06:48 image; confirm on boot 5) | The emulator kernel's modules can't load into ours. Now only runs on the default QEMU guest |
 | `goldfish-logcat` restarting every 5 s | **Fixed** (17:51 image) | Emulator-only service, disabled |
 | Bluetooth HAL tombstones (`FORTIFY: FD_SET: file descriptor -1`) | **Broken** | Feature #5 |
+| `Fatal signal 4 (SIGILL) ... (SysUiBg) ... (ndroid.systemui)`, `#00 ... SystemUITitan.apk!libtensorflowlite_jni.so` (boot 7) | **Fixed** (boot 8 image; QEMU-tested) | Feature #25: mica's TFLite uses ARMv8.3 instructions; the back gesture's model loads once Google's servers enable it |
+| `MultiDisplayService: failed to open multiDisplay pipe, retry` / `android_emulator_multidisplay_JNI: Error opening multidisplay pipe -104`, ~12,000 a second (boot 7) | **Fixed** (boot 8 image) | The emulator's extra-display app looking for the emulator's host; removed (`graft.sh`) |
 | `ueventd: Failed to symlink /dev/block/mmcblk0p10 ... by-name/reserved` | **Expected** | ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; Android never uses the eMMC |
 | `Checkpoint: No magic`, `vdc ... restoreCheckpoint ... No magic`, `vdc call failed with error code: 25` | **Expected** | userdata has `checkpoint=block`; no update is pending, so there's nothing to roll back |
 | `keystore2 generateKey returned service specific error: -67` | **Expected** | KeyMint `ROLLBACK_RESISTANCE_UNAVAILABLE`: vold asks for rollback resistance first, then retries without. Software KeyMint, as on any device without a secure element (the Duet's cr50 runs ChromeOS-only firmware) |
@@ -98,53 +100,45 @@ list comes from boot 5's logs.
 | `healthd: Failed to lookup glob /sys/devices/platform/*gcdd/system_dev_stat: -3` (boot 5, QEMU too) | **Expected** | Googlebook's health HAL looks for a sysfs path on its own hardware |
 | `logd: FrameworkListener: read() failed (Connection reset by peer)` (boot 5, QEMU too) | **Expected** | A log client hung up; harmless |
 
-## Next boot (7): finishing setup, logs on ext4, Dec 6
+## Next boot (8): online without crashes, Dec 6
 
-**Primary goal: setup finishes.** Boot 6 connected to Wi-Fi, then setup required an update that can't be installed
-here (#26). This image lets setup skip the network step, and with it Google's checkin and the update check.
-- **Success:** setup reaches the desktop with Wi-Fi skipped; afterwards Wi-Fi connects, a Google account can be
-  added in Settings, and the Play Store opens.
-- **Failure:** no Skip at the network step, or setup stops later. Then the screen's exact words, and the logs.
+**Primary goal: Googlebook stays up online** (#25). Boot 7 finished setup, but ~3 min after Wi-Fi connected,
+SystemUI crash-looped: Google's servers switched on the back gesture's on-device model, whose TensorFlow Lite
+library was built for Dell's newer CPU. This image carries the same TFLite version built for any arm64 CPU.
+- **Success:** online for 10+ minutes with no flicker, black screen or restarts; the back swipe works from either
+  edge; then the Google account and the Play Store.
+- **Failure:** the screen flickers or goes black again once online. The logs will say why (they survive now).
 
-**Second goal: the logs survive** (#24). `GBOS-LOGS` is ext4 now, the newest boot is copied to `/metadata`, and the
-logger checks that the stick returns what it wrote.
-- **Success:** a `boot-00001_*` folder with `kernel.txt`, `logcat.txt` and a `probes.txt` full of "ok".
-- **Useful:** only the `/metadata` copy survives (the stick's region, not the filesystem); or the probes say "ok"
-  while the files are gone in ChromeOS (the stick loses data at the reboot).
+**Second goal: Google sign-in and the Play Store** (#6), which the crash loop blocked on boot 7.
 
-**What the image changes from boot 6's** (Dec 6 12:42, `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553`,
-archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`):
-1. **Setup without a network:** mica's `ro.setupwizard.require_network=any` removed from product (`graft.sh`).
-2. **Logs:** `GBOS-LOGS` ext4 (uid 1000 root folder, so the Files app can zip in place); a copy on `/metadata`
-   (`gbos-logs/`: steps, probes, info, the last 1.5 MB of the kernel log, logcat warnings and errors plus setup's and checkin's info lines, up to 1 MB);
-   probes after mounting, at boot completed, every 10 min and at shutdown (`gbos-logsave: probe ...: ok` on the
-   console). `duet-logs.sh` reads ext4 and collects the `/metadata` copy, plus a raw copy of `GBOS-LOGS` if it has
-   no boot folder.
-3. **Wi-Fi bring-up logging removed** (verbose Wi-Fi, `net.txt`, `wifi-dumpsys.txt`): Wi-Fi works.
+**What the image changes from boot 7's** (@IMAGE@):
+1. **SystemUI's TensorFlow Lite:** mica's 2.11.0 (ARMv8.2) replaced in `SystemUITitan.apk` by Maven Central's
+   2.11.0 (plain ARMv8.0); the APK is re-aligned and re-signed with the platform key (`graft.sh`).
+2. **MultiDisplayProvider removed:** the emulator's extra-display app, which flooded logcat (`graft.sh`).
+3. **Logs:** the `/metadata` backup copy and the read-back probes are gone (ext4 kept everything on boot 7);
+   `duet-logs.sh` no longer collects them.
 
-Unchanged: the kernel and its command line, the GPU (Mesa), the Wi-Fi settings.
+Unchanged: the kernel and its command line, the GPU (Mesa), Wi-Fi, setup without a network.
 
-**Tested in QEMU** (`GUEST=usb`, cold then warm): the property is gone; `GBOS-LOGS` mounts as ext4; all probes
-"ok"; after a clean shutdown, both partitions read from the overlay hold the logs up to the shutdown; boot 2 makes
-`boot-00002` and keeps boot 1's steps in `gbos-logs.prev`; the `GBOS-LOGS` shutdown probe completes within init's
-3 s. Setup's network step itself can't be checked there (QEMU's Ethernet is always connected, and setup is too
-slow under TCG).
+**Tested in QEMU:** @QEMU@
 
-**Tests (once setup is up):**
-1. **Setup:** at the Wi-Fi step choose **Skip** (or "Set up offline"); does setup reach the desktop?
-2. **After setup:** Wi-Fi from quick settings; Settings › Passwords & accounts (or Accounts) › Add account ›
-   Google; does the Play Store open? Never install a system update. Ignore a "finish setting up" notification
-   (it would run setup's online steps, update check included); if adding the account leads to an update
-   screen, back out and note its words.
-3. **A web page** (Chrome, or Settings › About › Legal information): does the screen flicker (#25)?
-4. **Brightness**, the **USB keyboard**, **HDMI** on the hub, **Bluetooth** on (a crash is expected).
+**Tests:**
+1. **Setup:** skip Wi-Fi again (online, setup still asks for an update it can't install, #26).
+2. **Online:** connect Wi-Fi from quick settings and keep using it for 10+ minutes (Settings, Files, Chrome).
+   Does the screen stay steady?
+3. **Back swipe:** in Settings, open a sub-page, then swipe in from the left edge, and again from the right edge:
+   does it go back?
+4. **Google:** Settings › Passwords & accounts (or Accounts) › Add account › Google; does the Play Store open?
+   **Never install a system update.** Ignore a "finish setting up" notification; if adding the account leads to an
+   update screen, back out and note its words.
+5. **A web page** in Chrome; **brightness** slider; **Bluetooth** on (a crash is expected, it gets logged).
 
 **Checklist:**
-1. In ChromeOS's console (VT2, as `chronos`), stick and USB keyboard on the hub:
+1. In ChromeOS's console (VT2, as `chronos`), stick on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot7.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be a03fad1a98c18528ffb6a5fff699673db2c4452e40e9badcb049e09477765553
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot8.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be @SHA@
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
@@ -158,10 +152,9 @@ slow under TCG).
    curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/duet-logs.sh | sudo bash
    scp ~/Downloads/gbos-logs-*.tar.gz <you>@<build-host>:gbos-duet/build/duet-logs/
    ```
-   The archive now holds the stick's newest two boot folders and the `/metadata` copy.
 
 **Recovery:** anything stuck for more than about 10 minutes: hold power for 10 s, start ChromeOS, do step 5 anyway.
-ChromeOS on the eMMC is never touched. (Boot 6's image can't finish setup online, so it's no fallback.)
+ChromeOS on the eMMC is never touched. Boot 7's image is no fallback (it crash-loops once online).
 
-**After this:** the web page flicker (#25) from logcat; then the hardware report, speaker and microphone, the
-Bluetooth modules and `/dev/rfkill`, and small block updates instead of full writes.
+**After this:** a stick update that keeps your data (no more redoing setup), newer Googlebook builds (the update
+plan in `handoff.md`), then speaker and microphone, Bluetooth, and the hardware report.

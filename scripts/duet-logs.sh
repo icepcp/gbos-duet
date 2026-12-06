@@ -60,12 +60,9 @@ grep -a -h -i -E 'crash_reporter|crash-reporter|pstore|ramoops' /var/log/message
 { run lsblk -o NAME,SIZE,TYPE,RM,PARTLABEL,LABEL,FSTYPE,MOUNTPOINT
   for b in /sys/block/sd*; do [ -e "$b" ] || continue; echo; echo "--- /dev/${b##*/}"; run cgpt show "/dev/${b##*/}"; done
 } > disks.txt
-# The stick's GBOS-LOGS partition (ext4 since boot 7, FAT32 before): Googlebook keeps every boot's kernel log and
-# logcat there. The Files app usually has it mounted already; otherwise mount it read-only here (noload: no journal
-# replay, nothing written). If it has no boot folder, keep a raw copy of it for forensics (boots 5 and 6 lost theirs).
-rmount() { # device, mount point: read-only, whatever the filesystem
-  case "$(blkid -o value -s TYPE "$1" 2>/dev/null)" in
-    ext4) mount -t ext4 -o ro,noload "$1" "$2" ;; vfat) mount -t vfat -o ro "$1" "$2" ;; *) return 1 ;; esac 2>/dev/null; }
+# The stick's GBOS-LOGS partition (ext4): Googlebook keeps every boot's kernel log and logcat there. The Files app
+# usually has it mounted already; otherwise mount it read-only here (noload: no journal replay, nothing written).
+rmount() { mount -t ext4 -o ro,noload "$1" "$2" 2>/dev/null; }
 L=${STICKLOGS:-}; lmnt=; dev=
 if [ -z "$L" ]; then
   dev=$(blkid -L GBOS-LOGS 2>/dev/null || true)
@@ -79,21 +76,6 @@ if [ -n "$L" ] && [ -d "$L" ]; then
   mkdir -p stick-logs; run ls -la "$L" > stick-logs/ls.txt
   for b in $(ls -d "$L"/boot-* 2>/dev/null | sort | tail -n 2); do cp -r "$b" stick-logs/; done
   [ -n "$lmnt" ] && umount $lmnt
-fi
-if [ -n "$dev" ] && ! ls -d stick-logs/boot-* >/dev/null 2>&1 && command -v zstd >/dev/null; then
-  dd if="$dev" bs=4M status=none | zstd -q -T0 -3 > gbos-logs-partition.img.zst
-fi
-# The small copy on the stick's metadata partition (Android's /metadata, ext4): the newest boot's steps, probes,
-# kernel log and logcat warnings, kept there as a control while GBOS-LOGS is under suspicion.
-mdev=$(blkid -L metadata 2>/dev/null || true); mmnt=
-if [ -n "$mdev" ]; then
-  Mt=$(awk -v d="$mdev" '$1 == d {print $2; exit}' /proc/mounts)
-  if [ -z "$Mt" ]; then mmnt=/tmp/gbos-meta-ro; mkdir -p $mmnt; rmount "$mdev" $mmnt && Mt=$mmnt || mmnt=; fi
-  if [ -n "$Mt" ]; then
-    mkdir -p metadata-copy; run ls -laR "$Mt" > metadata-copy/ls.txt
-    for md in gbos-logs gbos-logs.prev; do [ -d "$Mt/$md" ] && cp -r "$Mt/$md" metadata-copy/; done
-  fi
-  [ -n "$mmnt" ] && umount $mmnt
 fi
 
 # --- summary
@@ -120,10 +102,7 @@ for f in pstore/pmsg-ramoops*; do [ -e "$f" ] || continue
 sec "ramoops settings"; cat ramoops.txt >> $S
 sec "crash_reporter about pstore, last 15"; grep -a -i -E 'kernel|pstore|ramoops' crash-reporter.txt | tail -n 15 >> $S
 sec "USB disks"; grep -E 'KERN-A|Label|sd[a-z] ' disks.txt | head -n 20 >> $S
-for f in metadata-copy/gbos-logs/steps.txt metadata-copy/gbos-logs/probes.txt metadata-copy/gbos-logs.prev/steps.txt \
-  metadata-copy/gbos-logs.prev/probes.txt; do [ -e "$f" ] && { sec "$f"; cat "$f" >> $S; }; done
 sec "stick logs (GBOS-LOGS)"
-[ -e gbos-logs-partition.img.zst ] && echo "(no boot folder: raw copy of the partition in gbos-logs-partition.img.zst)" >> $S
 if [ ! -d stick-logs ]; then echo "(not found: is the stick plugged in? Images before Dec 6 don't have the partition)" >> $S
 else
   ls stick-logs >> $S
@@ -133,7 +112,6 @@ else
     if [ -e "$b/props-boot-completed.txt" ]; then echo "Android reported boot completed." >> $S
     else echo "Android never reported boot completed." >> $S; fi
     ls "$b" >> $S
-    [ -e "$b/probes.txt" ] && { sec "$b/probes.txt"; cat "$b/probes.txt" >> $S; }
     if [ -e "$b/kernel.txt" ]; then
       sec "$b/kernel.txt: errors and milestones, last 60"
       grep -a -i -E 'panic|oops|BUG|Unable to|Internal error|watchdog|reboot|Linux version|fail|error|timed out|not found|init: ' \

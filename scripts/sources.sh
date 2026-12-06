@@ -12,8 +12,8 @@ CF_BUILD=16373615; CF_TARGET=aosp_cf_arm64_only_phone-userdebug; CF_ZIP=aosp_cf_
 
 deps() {
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm qemu-utils android-sdk-libsparse-utils \
-    adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip e2fsprogs \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm zipalign qemu-utils android-sdk-libsparse-utils \
+    adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip zip e2fsprogs \
     build-essential clang lld llvm bc flex bison libssl-dev libelf-dev u-boot-tools device-tree-compiler \
     vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev   # + rustc/bindgen: scripts/kernel.sh toolchain
   [ -s ~/.android/adbkey.pub ] || { mkdir -p ~/.android; adb start-server; adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; }
@@ -51,6 +51,11 @@ fetch() {
   mkdir -p $D/kukui
   [ -s $D/kukui/vendor.img ] || get https://github.com/alpha-liu-01/android_device_google_kukui/releases/download/lineage23-v7/lineage-23.2-kukui-20261113o.zip \
       $D/kukui/lineage-23.2-kukui-20261113o.zip sha256sum 09422400a1a37a6baf6598fe985ca3b55e1a42e8b7a0b06e616b5c8dbba92d26
+  # TensorFlow Lite 2.11.0 from Maven Central (Apache-2.0), built for plain armv8-a. Mica's SystemUI bundles the same
+  # version built for ARMv8.2 (164 LSE/LDAPR instructions): graft.sh swaps in this build's arm64 library.
+  mkdir -p $D/tflite
+  get https://repo1.maven.org/maven2/org/tensorflow/tensorflow-lite/2.11.0/tensorflow-lite-2.11.0.aar \
+      $D/tflite/tensorflow-lite-2.11.0.aar sha256sum 8602e9f3d16d633f27e7f4873c1f236489c923e347a22ab5fa4194b35852d9ca
 }
 
 unpack() {

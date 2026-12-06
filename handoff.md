@@ -45,6 +45,12 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
     Privacy policy and Terms (web pages) make the screen flicker (COMPAT #25). Boot 7 lets setup skip the network
     (`ro.setupwizard.require_network` removed from product in `graft.sh`), makes `GBOS-LOGS` ext4 with a copy on
     `/metadata` and read-back probes, and drops the Wi-Fi bring-up logging.
+  - **Attempt 7 (Dec 6 14:26, image of 12:42): setup finishes** (Wi-Fi skipped) **and the logs survive** (ext4:
+    the whole session, every read-back probe "ok"). HDMI works. Wi-Fi connected after setup; ~3 min later SystemUI
+    crash-looped: SIGILL (`ldaprb`) in mica's TensorFlow Lite, loading the back gesture's model, which Google's
+    servers switch on once online (COMPAT #25; boot 6's "flicker" was very likely the same). Also the emulator's
+    MultiDisplayProvider flooding logcat. Boot 8 swaps in TFLite 2.11.0 built for ARMv8.0 (Maven Central), drops
+    MultiDisplayProvider, and removes the logs' `/metadata` backup and probes (ext4 works).
 - **Not done:** audio and sensors HALs, suspend, install to eMMC.
   SELinux is still permissive.
 
@@ -302,8 +308,9 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | SELinux labels | `sed -i` on a staged file replaces it with a new one without the `security.selinux` xattr (and may change its mtime and mode). Permissive mode doesn't notice; enforcing would refuse the file | Edit staged files with `sedl` in `vendor.sh` (restores the label). `vendor.sh` fails if any staged file ends up unlabeled. `graft.sh` sets the product `build.prop`'s label and mtime back by hand |
 | Rescue Party | On a userdebug system it only stays off while a USB gadget is connected. The Duet has none, so a crash loop ends in "reboot recovery", which on a Chromebook is a plain reboot: the evidence is lost | `persist.sys.disable_rescue=true` in vendor `build.prop` |
 | Logs | ChromeOS's crash reporter takes the failed boot's `dmesg-ramoops` record out of pstore at boot, and without crash-report consent keeps nothing (`/var/spool/crash` stays empty). Only `console-ramoops` survives | Make the console record complete (see Console). `duet-logs.sh` also saves crash\_reporter's lines from `/var/log/messages` and the ramoops settings |
-| Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own log partition (ext4 since boot 7, FAT32 before), written by `gbos-logsave` (`e2fsck -p` before mounting, a `sync` every 15 s), plus a small copy on `/metadata` and read-back probes while the stick is under suspicion |
+| Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own log partition (ext4 since boot 7, FAT32 before), written by `gbos-logsave` (`e2fsck -p` before mounting, a `sync` every 15 s). Boot 7's backup copy on `/metadata` and read-back probes went once ext4 kept everything |
 | Logs (Duet's stick) | On boots 5 and 6, nothing written through the mounted FAT32 reached the stick ("Generic External", usb-storage, no caching mode page), while ext4 `/metadata` kept its writes. QEMU can't show this: its disk is virtio-scsi `scsi-hd` | Test storage changes on the Duet with probes (write, `sync`, `echo 3 > drop_caches`, read back) and raw partition copies from ChromeOS, not only in QEMU |
+| Native code in mica's apps | Mica's APKs bundle libraries built for ARMv8.2 that only load on some code paths, e.g. SystemUI's TFLite once Google's servers enable the back gesture's model (boot 7 crash loop). QEMU never reached it | `scripts/apk_isa_scan.sh` scans every library inside every APK; `isa_realhits.sh` separates code from data. Rerun it whenever mica's apps change. Fix by swapping in a same-version ARMv8.0 build (TFLite from Maven) |
 | Setup (online) | The device presents itself as a Dell mica on its factory build (`ro.build.fingerprint` from mica's product), so Google's checkin requires an update in setup that nothing here can install: an endless loop | `ro.setupwizard.require_network` removed from product (`graft.sh`): skip the network in setup, add Wi-Fi and the account afterwards |
 | Setup under QEMU | With Ethernet and internet, setup checks in at once, but under TCG the guest runs at load 60: setup ANRs and restarts, and doesn't reach the update step in 15 minutes | Read setup's decisions from the log (`SetupWizard` tag) rather than driving it; or find a faster guest |
 

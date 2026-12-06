@@ -9,6 +9,10 @@ cd $B; sudo rm -rf $S/system $S/system_ext $S/product
 echo "== copy bases"
 sudo cp -a /mnt/emu/system $S/system
 sudo cp -a /mnt/emu/system_ext $S/system_ext
+# The emulator's MultiDisplayProvider drives extra displays from the Android Emulator's host over a goldfish pipe,
+# which neither the Duet nor our QEMU has: it retried ~12,000 times a second, with no pause, filling logcat and
+# keeping a core busy (Duet boot 7: 670,000 lines in 28 s). Real displays go through DRM and the composer.
+sudo rm -rf $S/system_ext/priv-app/MultiDisplayProvider $S/system_ext/lib64/libemulator_multidisplay_jni.so
 sudo cp -a $MP $S/product
 # product: keep emulator SELinux policy (mica's is compiled against a different plat policy)
 sudo rm -rf $S/product/etc/selinux; sudo cp -a /mnt/emu/product/etc/selinux $S/product/etc/selinux
@@ -54,6 +58,21 @@ t=$(mktemp); apksigner sign --key @ROOT@/keys/$k.pk8 --cert @ROOT@/keys/$k.x509.
 EOS
 sed -i "s#@ROOT@#$ROOT#g" $B/resign1.sh; chmod +x $B/resign1.sh; sudo xargs -P8 -I{} $B/resign1.sh {} < $B/apks.txt > $B/resign.log
 awk '{print $1}' $B/resign.log | sort | uniq -c
+echo "== SystemUITitan: TensorFlow Lite 2.11.0 built for ARMv8.0"
+# Mica's SystemUI bundles TFLite 2.11.0 built for ARMv8.2 (164 LSE/LDAPR instructions). SystemUI loads it for the
+# back-gesture model once Google's servers set DeviceConfig systemui/use_back_gesture_ml_model, i.e. after the
+# device goes online: SIGILL in createInterpreter, SystemUI crash loop (boot 7). Maven's build of the same version is
+# plain armv8-a, exports the same 56 JNI functions with the same signatures, and calls back no Java SystemUI lacks.
+A=$S/system_ext/priv-app/SystemUITitan/SystemUITitan.apk; L=lib/arm64-v8a/libtensorflowlite_jni.so; T=$(mktemp -d)
+mkdir -p $T/lib/arm64-v8a; unzip -p $ROOT/dl/tflite/tensorflow-lite-2.11.0.aar jni/arm64-v8a/libtensorflowlite_jni.so > $T/$L
+[ -z "$($ROOT/scripts/unguarded.sh $T/$L)" ] || { echo "Maven TFLite has unguarded instructions"; exit 1; }
+sudo cat $A > $T/in.apk; zip -q -d $T/in.apk $L; (cd $T && zip -q -0 -X in.apk $L)   # stored: mapped straight from the APK
+zipalign -f -p 4 $T/in.apk $T/al.apk
+apksigner sign --key $K/platform.pk8 --cert $K/platform.x509.pem --in $T/al.apk --out $T/out.apk
+unzip -p $T/out.apk $L | cmp - $T/$L && zipalign -c -p 4 $T/out.apk && apksigner verify $T/out.apk \
+  || { echo "SystemUITitan TFLite swap failed"; exit 1; }
+sudo sh -c "cat $T/out.apk > $A"; rm -rf $T   # cat into the file keeps its owner, mode and SELinux label
+echo "swapped $(unzip -l $A $L | awk 'NR==4{print $1}') bytes"
 echo "== SELinux mac_permissions: emulator platform cert -> AOSP test platform cert"
 NEW=$(openssl x509 -in $K/platform.x509.pem -outform DER | xxd -p | tr -d '\n')
 for f in $(sudo grep -rl 'signer signature' $S/system/system/etc/selinux $S/system_ext/etc/selinux $S/product/etc/selinux /dev/null 2>/dev/null); do

@@ -806,3 +806,84 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   build host against the QEMU partitions on loop devices (`blkid -L` finds them as on the Duet): it collected the
   boot folder and the copy; with an empty ext4 GBOS-LOGS, it kept a raw copy. That test found a bug (the copy loop
   reused the output folder's variable, so the folder stayed root-owned), fixed before the boot.
+
+## Boot 7 on the Duet: setup finishes; SystemUI crash-loops once online (Dec 6)
+
+The user's report: setup reached the desktop with Wi-Fi skipped. HDMI works. No USB keyboard to hand. After Wi-Fi was
+switched on (after setup), the UI kept crashing and redrawing, "worse" than boot 6's flicker, ending on a black
+screen. They suspect boot 6's flicker had the same cause: it came with turning Wi-Fi on, not with the web pages.
+Logs: `build/duet-logs/boot7/` (git-ignored; holds SSIDs, BSSIDs and MACs).
+
+**Logs survive on ext4 (COMPAT #24 fixed).** `GBOS-LOGS` (now ext4) kept the whole boot folder: `kernel.txt`
+(1.25 MB, boot to shutdown), nine 8 MiB logcat files, props. Every probe was "ok" on both partitions: start, boot
+completed, the 10-minute one and shutdown. The FAT32 loss of boots 5 and 6 is gone with FAT32; its cause stays
+unknown.
+
+**Timeline (kernel uptime):** boot completed at 248 s; Wi-Fi authenticated at 670 s; the first app restarts in the
+(rate-limited) audit log at ~840 s, none between 250 s and 840 s; Restart at 957 s.
+
+**The crash.** SystemUI died with SIGILL (`ILL_ILLOPC`) on its `SysUiBg` thread every ~2.5 s, 12 times in the 28 s
+of logcat that survived:
+- Frame #00: `SystemUITitan.apk!libtensorflowlite_jni.so`, `Java_org_tensorflow_lite_NativeInterpreterWrapper_createInterpreter`
+  + 0x3c: `ldaprb w8, [x8]`, a load-acquire from FEAT_LRCPC (ARMv8.3; the A55 has it, the A73/A53 don't).
+- Callers: `BackGestureTfClassifierProviderGoogle.loadModel` ← `EdgeBackGestureHandler.updateMLModelState`: the
+  back gesture's on-device model (`assets/backgesture.tflite`), loaded on a background thread at SystemUI start.
+- `updateMLModelState` (dexdump) loads it only if all three hold: gesture handling is enabled (gesture
+  navigation, a touchscreen, setup done), a SystemUI resource bool, and DeviceConfig
+  `systemui/use_back_gesture_ml_model` (default false). Google's servers set that flag through Play services once
+  the device is online: hence "after Wi-Fi", ~3 min after connecting.
+- QEMU never met the first or third condition: no flag sync, setup not finished in the warm snapshot, and QEMU 6.2's
+  virtio tablet has no `BTN_TOUCH`, so Android classes it as a keyboard. Setting the flag by hand, restarting
+  SystemUI, and even finishing setup didn't bring the handler up there.
+- DeviceConfig persists the flag, so the boot-7 stick now crash-loops from the start: not worth booting again.
+- The Nov 1 notes had flagged this library ("only TFLite in SystemUITitan has 164 hits - check dispatch"). It was
+  never followed up; the scans after it covered standalone ELFs and HALs, not libraries inside APKs.
+
+**Mica's TFLite** is 2.11.0, built for ARMv8.2: 164 unguarded instructions (`unguarded.sh`): 93 `ldapr`, which
+could become `ldar` in place, and 71 LSE atomics (`cas`, `ldadd`, `ldset`, `swp`), which can't. So no in-place patch.
+
+**The fix: the same version from Maven Central.** `org.tensorflow:tensorflow-lite:2.11.0` (Apache-2.0, sha1 checked
+against Maven's, sha256 `8602e9f3…52d9ca`) ships an arm64 library built for plain armv8-a:
+- 0 unguarded instructions; version string 2.11.0; same soname and dependencies (libc, libm, libdl, liblog).
+- The same 56 `Java_` exports. SystemUI's dex declares 30 native methods (R8 dropped the rest); all 30 match the
+  Maven classes' descriptors (a small dex reader and class-file reader, then `comm`), e.g. `createInterpreter
+  (JJIZLjava/util/List;)J`. `TensorFlowLite.nativeDoNothing()V` lives in the separate api package; the export exists.
+- Callbacks into Java (class and method strings): Maven's adds only `java/lang/NullPointerException`. Mica's build
+  also looked up `ActivityThread`, `PackageManager` and package info, apparently for Google telemetry.
+- Rejected: Dell's Desktop Recorder bundles TFLite 2.22.0 (clean, same 56 names), but its `createInterpreter`
+  gained a boolean (`(JJIZZLjava/util/List;)J`): arguments would land in the wrong registers.
+
+**Tested under QEMU (TCG `cortex-a72`, ARMv8.0).** A 40-line Java program (`javac --release 8`, then `dx`), run with
+`app_process` and `SystemUITitan.apk` on the classpath, so it uses SystemUI's own TFLite Java classes. It loads a
+library, maps `backgesture.tflite`, and calls `Interpreter(ByteBuffer)` and `runForMultipleInputsOutputs` with five
+`long[1]` inputs, as `EdgeBackGestureHandler` does:
+- mica's library: "Illegal instruction", exit 132: the Duet's crash, reproduced.
+- Maven's: XNNPACK delegate created; a swipe 5 px from the left edge scores 0.994, one far from the right edge
+  0.0003; "TFLITE OK".
+
+`graft.sh` swaps the library into `SystemUITitan.apk` after the re-sign pass: the entry is removed and re-added
+stored (it's mapped straight from the APK), `zipalign -p 4`, signed with the platform key. Then it checks that
+the library in the APK is byte-identical, the alignment and the signature. `sources.sh` downloads the AAR.
+
+**Second problem: a log flood.** The emulator's `MultiDisplayProvider` retried its goldfish pipe ("failed to open
+multiDisplay pipe, retry" / "Error opening multidisplay pipe -104") with no pause: 670,000 lines in 28 s. The
+9 × 8 MiB logcat rotation therefore held only the last 28 s, and the `/metadata` copy (warnings and up) only the last
+0.4 s. It's emulator-only (extra displays driven from the emulator's host) and a busy core besides; `graft.sh`
+removes it. Whether it ran all along or started with the HDMI monitor isn't in the logs.
+
+**Every native library in the image, scanned** (`scripts/apk_isa_scan.sh`, new): 1,068 libraries inside 255 APKs
+plus 828 standalone `.so` files under the staged system, system_ext and product. 27 have unguarded LSE/LDAPR hits
+(`unguarded.sh`). Hits with undecodable words within 3 instructions are data in `.text`, not code
+(`scripts/isa_realhits.sh`; e.g. libjxl's 19 sit between `.inst … undefined` words). By real hits:
+- **SystemUITitan `libtensorflowlite_jni.so`: 164 real.** Fixed as above.
+- **WallpaperEffect `libdexmakerjvmtiagent.so` (36) and `libstaticjvmtiagent.so` (35): real, but never loaded.**
+  Mockito's JVMTI agents for tests, packaged by mistake; the app's dex only loads `filament-jni` and
+  `filament-texture-utils-jni`, and nothing calls `attachJvmtiAgent`.
+- **The other 24, all 0 real:** Chrome and WebView (2 each), the cronet copies in Recorder, Play Store, GMS, Messages,
+  TalkBack, TTS and Device Intelligence (Recorder's 34 hits include one `ldapurb` between undecodable words), Desktop
+  Recorder's `libnouns_extractor_jni`/`libtags_extractor_jni` (32, 30), Drive, Photos, Satin, Flutter, and
+  system's `libjxl`, `libcrypto`, `libinputflinger`, `libdng_sdk`.
+
+So SystemUI's TFLite was the one library that could SIGILL on the Duet. Apps updated or downloaded from Play target
+every arm64 device, so they're built for ARMv8.0. Rerun the scan whenever mica's (or another Googlebook's) apps
+change: QEMU only reaches the code paths it happens to run.

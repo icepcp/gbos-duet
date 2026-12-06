@@ -131,23 +131,16 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
-  - `probes.txt`: whether the stick returned what the logger had just written (after mounting, at boot completed,
-    every 10 minutes, at shutdown). "ok" means it did.
-- **A small copy on the `metadata` partition** (Android's own; ChromeOS shows it as a drive named **metadata**),
-  folder `gbos-logs`: the newest boot's `steps.txt` (the logger's steps), `probes.txt`, `info.txt`, `kernel.txt`
-  (the last 1.5 MB) and `logcat-w.txt` (warnings and errors, plus setup's and Google checkin's decisions; up to 1 MB); `gbos-logs.prev` keeps the previous
-  boot's steps and probes. It's there because boots 5 and 6 lost everything on the old FAT32 partition while
-  this one kept Android's writes. It goes once GBOS-LOGS is shown to keep its logs.
 - `next-boot.txt` next to the folders holds the next boot's number.
 - **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen
-  (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`, then `probe GBOS-LOGS (...): ok` and `probe
-  metadata (...): ok` after mounting, at boot completed, every 10 minutes and at shutdown). If it dies, init starts
-  it again later in the boot, in a new folder whose `info.txt` says so. Boots 5 and 6 (Dec 6) lost their logs on
-  the old FAT32 partition even though the logger ran: the probes are there to catch that.
+  (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`). If it dies, init starts it again later in the
+  boot, in a new folder whose `info.txt` says so. (Boots 5 and 6 lost their logs on the partition's old FAT32;
+  since ext4, boot 7, they survive. Boot 7 also kept a backup copy on `/metadata` and checked the stick's writes;
+  both went once ext4 had proved itself.)
 - **What can be missing:** the logs are written to the stick every 15 seconds, so after a hang or a power-off the
   last few seconds may be missing. A boot that dies before Android starts (a kernel panic) leaves no folder:
   the log script below reads that from memory instead.
-- **To share:** run the log script (below): it collects the newest two boot folders and the `metadata` copy. Or
+- **To share:** run the log script (below): it collects the newest two boot folders. Or
   zip the boot's folder in the Files app, or paste the relevant part of `kernel.txt` or `logcat.txt`.
 
 ## If it doesn't come up
