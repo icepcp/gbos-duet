@@ -13,13 +13,15 @@ sedl() { local f=${!#} l; l=$(sudo getfattr --absolute-names --only-values -n se
   sudo sed -i "$@"; sudo setfattr -n security.selinux -v "$l" "$f"; }
 
 # 1. Guest-side rendering: SwiftShader Vulkan (from Cuttlefish) under ANGLE, ranchu HWC3 in client mode on virtio-gpu.
+#    ro.hardware.egl is NOT set here: init.ranchu.rc sets it in early-init from the command line's
+#    androidboot.hardwareegl, which is angle under QEMU (no GPU: ANGLE on SwiftShader) and mesa on the Duet (step 9).
+#    A build.prop value would win over the command line (read-only, loaded first): it did until Dec 6.
 sudo cp -a /mnt/cf/vk/lib64/hw/vulkan.pastel.so $SV/lib64/hw/vulkan.pastel.so
 sudo tee -a $SV/build.prop >/dev/null <<'EOF'
 # gbos-duet: guest (software) rendering under plain QEMU
 ro.vendor.hwcomposer.mode=client
 ro.vendor.hwcomposer.display_finder_mode=drm
 ro.hardware.vulkan=pastel
-ro.hardware.egl=angle
 ro.hardware.gralloc=minigbm
 debug.hwui.renderer=skiagl
 service.adb.tcp.port=5555
@@ -158,6 +160,9 @@ on early-init
 # first-stage init. Once Android proper starts, warnings only: init and SELinux (permissive) would flood the console.
 on early-init && property:ro.boot.gbos.target=duet
     write /proc/sys/kernel/printk 4
+    # Desktop window shadows are a GPU pass of ~24 ms on the Mali-G72: the 60 Hz panel would get every other frame
+    # (the kukui port's measurement; it turns them off the same way).
+    setprop persist.wm.debug.desktop_use_window_shadows false
 
 on early-boot && property:ro.boot.gbos.target=duet
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos cfg80211 mac80211 ath10k_sdio
@@ -178,52 +183,62 @@ sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/p
 sudo tee $SV/bin/gbos-logsave.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet (scripts/vendor.sh step 8): keep each boot's logs on the stick's GBOS-LOGS partition.
-P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8
+# init starts this at on init, post-fs-data and boot completed. A start while it runs does nothing, so the later
+# ones only act if an earlier one died: on the Duet's boot 5 it stopped right after writing next-boot.txt, before
+# making the boot folder, with nothing in the logs to say why. Each step goes to the kernel log, failures at
+# level 3 (so on the console too), and /dev/.gbos-logsave keeps the last step for a later start to report.
+P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave
+K() { echo "<$1>gbos-logsave: $2" > /dev/kmsg; }
+step() { echo "$*" > $ST; K 5 "$*"; }
+run=$(( $(cat $ST.runs 2>/dev/null || echo 0) + 1 )); echo $run > $ST.runs
+[ $run = 1 ] || K 3 "start $run at $(cut -d' ' -f1 /proc/uptime) s: the previous start died after: $(cat $ST 2>/dev/null)"
 i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-[ -b $P ] || exit 0
+[ -b $P ] || { K 3 "no $P: no logs on the stick this boot"; exit 0; }
 mkdir -p $M
 if ! grep -q " $M " /proc/mounts; then
   # A hang or a power-off leaves lost clusters and over-long files: repair first. -f, because preen mode alone
   # trusts the FAT's clean bit, which Linux never sets (Linux keeps its own dirty flag in the boot sector, so the
-  # kernel still warns "not properly unmounted" after this; harmless once fsck has run).
-  fsck_msdos -p -f $P >/dev/null 2>&1 || fsck_msdos -y $P >/dev/null 2>&1
-  mount -t vfat -o noatime,nosuid,nodev,noexec,dirsync,utf8 $P $M || exit 1
+  # kernel still warns "not properly unmounted" after this; harmless once fsck has run). Only before this boot's
+  # first mount: an earlier start may still have it mounted in another mount namespace.
+  [ -e $ST.mounted ] || { fsck_msdos -p -f $P >/dev/null 2>&1 || fsck_msdos -y $P >/dev/null 2>&1; }
+  err=$(mount -t vfat -o noatime,nosuid,nodev,noexec,dirsync,utf8 $P $M 2>&1) || { K 3 "mount $P failed: $err"; exit 1; }
+  touch $ST.mounted
 fi
+step "mounted $(readlink -f $P) on $M"
 # (echo, not a heredoc: mksh puts heredocs in a temp file under /data/local/tmp, and /data isn't mounted yet)
 [ -s $M/README.txt ] || {
   echo "Googlebook OS (gbos-duet) logs, one folder per boot: boot-<number>_<start time, UTC>. The newest 8 are kept."
-  echo "  info.txt                  kernel version and command line, board"
+  echo "  info.txt                  kernel version and command line, board; once booted, the GPU Android draws with"
   echo "  kernel.txt                the kernel log (dmesg) from power-on to the end of the boot"
   echo "  logcat.txt                Android's log (main, system, crash, events); older parts in logcat.txt.1 to .8"
   echo "  props-boot-completed.txt  Android's properties once it reports boot completed (missing: it never did)"
+  echo "  net.txt                   Wi-Fi state and network addresses, rewritten every minute once booted"
   echo "  pstore-previous-boot/     what the boot BEFORE this one left in RAM (pstore), if it ended in a warm reboot"
-  echo "  gpu.txt                   GPU or CPU rendering this boot, and why; a GPU fallback's reason and logs"
-  echo "gbos.cfg holds settings read at every boot. gpu-failed, if present, keeps this image on CPU rendering after"
-  echo "the GPU failed once (delete it to try again)."
   echo "The last 15 seconds or so before a hang or a power-off may be missing. More: docs/duet-usb.md in the gbos-duet repo."
 } > $M/README.txt
-[ -s $M/gbos.cfg ] || {
-  echo "# gbos-duet settings, read at every boot. Edit from ChromeOS's Files app or any computer. Lines with # are off."
-  echo "#"
-  echo "# gpu: how Android draws the screen. Not set: auto."
-  echo "#   auto  the Mali GPU (Mesa Panfrost). If it fails, the boot falls back to the CPU by itself, and later boots of"
-  echo "#         the same image stay on the CPU (file gpu-failed). A new image tries the GPU again."
-  echo "#   on    the GPU at every boot, even after a failure (a failing boot still falls back)"
-  echo "#   off   the CPU (SwiftShader), as before GPU support. If the screen stays black or frozen, remove the # below."
-  echo "#gpu=off"
-} > $M/gbos.cfg
 n=$(cat $M/next-boot.txt 2>/dev/null); case "$n" in ''|*[!0-9]*) n=1;; esac
 echo $((n + 1)) > $M/next-boot.txt
+step "boot $n (next-boot.txt now $(cat $M/next-boot.txt))"
 D=$M/$(printf 'boot-%05d' $n)_$(date -u +%Y%m%d-%H%M%S)
-mkdir $D || exit 1
+t=0; until err=$(mkdir $D 2>&1); do
+  t=$((t + 1)); K 3 "mkdir $D failed (try $t): $err"; [ $t -lt 5 ] || exit 1; sleep 2
+done
+step "logging to $D"
 set -- $M/boot-*; while [ $# -gt $KEEP ]; do rm -rf "$1"; shift; done
-{ echo "boot $n, started $(date -u)"; uname -a; echo; cat /proc/cmdline; echo
+{ echo "boot $n, started $(date -u)"; [ $run = 1 ] || echo "(logger start $run: the earlier one died; see gbos-logsave in kernel.txt)"
+  uname -a; echo; cat /proc/cmdline; echo
   tr '\0' ' ' < /proc/device-tree/compatible; echo; } > $D/info.txt 2>&1
 dmesg -w > $D/kernel.txt 2>&1 &
-( while :; do logcat -b main,system,crash,events -v threadtime -f $D/logcat.txt -r 8192 -n 8; sleep 2; done ) &
+( while :; do logcat -b main,system,crash,events -v threadtime -f $D/logcat.txt -r 8192 -n 8 2>/dev/null; sleep 2; done ) &
 ( i=0; while ! grep -q ' /sys/fs/pstore ' /proc/mounts && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
   if ls /sys/fs/pstore/* >/dev/null 2>&1; then mkdir $D/pstore-previous-boot; cp /sys/fs/pstore/* $D/pstore-previous-boot/; fi ) &
-( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; getprop > $D/props-boot-completed.txt ) &
+( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; getprop > $D/props-boot-completed.txt
+  { echo; echo "Booted after $(cut -d' ' -f1 /proc/uptime) s. SurfaceFlinger draws with (ro.hardware.egl=$(getprop ro.hardware.egl)):"
+    dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'; } >> $D/info.txt
+  # Wi-Fi has never connected on the Duet (COMPAT.md #14): verbose Wi-Fi logging (the framework, and through it
+  # wpa_supplicant) into logcat, and the connection state every minute. Bring-up only: off once Wi-Fi works.
+  cmd wifi set-verbose-logging enabled >/dev/null 2>&1
+  while :; do { date -u; cmd wifi status; echo; ip -br addr; } > $D/net.txt 2>&1; sleep 60; done ) &
 # FAT has no journal: flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up
 # anyway (logcat is capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.
 while :; do
@@ -234,16 +249,24 @@ done
 EOF
 sudo chmod 755 $SV/bin/gbos-logsave.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-logsave.sh
 #    Started in "on init", right after the system's init.rc has started logd and mounted pstore, so it covers a boot
-#    that dies before /data is mounted. su like the other gbos services (no policy of our own yet; permissive).
+#    that dies before /data is mounted; started again at post-fs-data and boot completed in case it died (boot 5). su like the other gbos services (no policy of our own yet; permissive).
 sudo tee $SV/etc/init/gbos-logsave.rc >/dev/null <<'EOF'
 service gbos-logsave /vendor/bin/gbos-logsave.sh
     user root
     group root log
     disabled
     oneshot
+    stdio_to_kmsg
     seclabel u:r:su:s0
 
+# A start while it runs is a no-op: the later two only matter if an earlier start died.
 on init
+    start gbos-logsave
+
+on post-fs-data
+    start gbos-logsave
+
+on property:sys.boot_completed=1
     start gbos-logsave
 EOF
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos-logsave.rc
@@ -278,124 +301,16 @@ sudo grep -q 'gbos.target=qemu' $SV/etc/init/gbos-net.rc
 #    (symcheck.py), our own libdrm and libui included. Mesa reads buffer layouts through libui's
 #    GraphicBufferMapper, i.e. our minigbm mapper, as on their krane. Only GLES: Vulkan stays SwiftShader (pastel),
 #    the compositor stays on GLES (skiaglthreaded, as theirs), drm_hwcomposer stays on the client backend.
-#    The read-only default doesn't change (ro.hardware.egl=angle from the command line: ANGLE on SwiftShader).
-#    gbos-gpu picks Mesa per boot (in post-fs-data) through persist.graphics.egl, tried before ro.hardware.egl
-#    (frameworks/native Loader.cpp). That loader neither falls back nor clears the property when the driver
-#    fails: every GL process aborts. So gbos-gpu-watch decides success (SurfaceFlinger's renderer line names the
-#    Mali) or failure (Mesa didn't load, SurfaceFlinger restarts, a non-Mali renderer, no renderer line in 120 s,
-#    GPU faults in dmesg), and on failure clears the property, restarts the framework (stop; start: no reboot,
-#    which on a Duet means the developer screen and ChromeOS), and leaves gpu-failed on GBOS-LOGS so later boots
-#    of the same build stay on the CPU. gbos.cfg on GBOS-LOGS overrides (gpu=off|on|auto); gpu.txt in each boot
-#    folder says what happened. Default: auto (Mesa only if a render node is driven by panfrost, so never under
-#    QEMU, which has no Mali; and only for androidboot.gbos.target=duet); androidboot.gbos.gpu=... on
-#    the command line overrides both (QEMU tests of the fallback). With the GPU, desktop window shadows go off,
-#    as in the kukui port: on the G72 that pass takes ~24 ms and halves the frame rate.
+#    Selected by the Duet's command line (kernel/cmdline-duet.txt: androidboot.hardwareegl=mesa -> ro.hardware.egl,
+#    step 1). Boot 5 (Dec 6) had a per-boot selector with a CPU fallback and a watchdog; the GPU worked ("much
+#    smoother"), so they were removed: the Duet always draws with the Mali. QEMU has no Mali and keeps ANGLE on
+#    SwiftShader (run_qemu.sh puts hardwareegl=angle in the Duet command line; EGL=mesa keeps Mesa, which makes
+#    SurfaceFlinger abort there: "no suitable EGLConfig"). Each boot's info.txt on GBOS-LOGS names the renderer.
 KV=/mnt/kukui/vendor/lib64
 for f in egl/libEGL_mesa.so egl/libGLESv1_CM_mesa.so egl/libGLESv2_mesa.so libgallium_dri.so; do
   sudo install -m 644 -o root -g root $KV/$f $SV/lib64/$f
   sudo setfattr -n security.selinux -v u:object_r:same_process_hal_file:s0 $SV/lib64/$f
 done
-sudo tee $SV/bin/gbos-gpu.sh >/dev/null <<'EOF'
-#!/system/bin/sh
-# gbos-duet (scripts/vendor.sh step 9): GPU (Mesa Panfrost) or CPU (ANGLE on SwiftShader) rendering, per boot.
-#   select: exec_start in post-fs-data, right after the persistent properties load, before zygote and
-#           SurfaceFlinger (class core, started in "on boot") start
-#   watch:  started by select when the GPU is on; falls back to the CPU if the GPU doesn't work
-M=/mnt/gbos_logs; MODE=$1
-mounted() { grep -q " $M " /proc/mounts; }
-if [ "$MODE" = select ]; then
-  i=0; while [ -b /dev/block/by-name/gbos_logs ] && ! mounted && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-fi
-if mounted; then S=$M; d=$(ls -d $M/boot-* 2>/dev/null | tail -n 1); L=${d:-$M}/gpu.txt
-else S=/data/vendor/gbos-gpu; mkdir -p $S; L=$S/gpu.txt; fi
-ID=$(cat /proc/version /vendor/bin/gbos-gpu.sh /vendor/lib64/libgallium_dri.so 2>/dev/null | sha256sum | cut -c1-16)
-log() { echo "[$(cut -d' ' -f1 /proc/uptime) s] $*" >> $L; }
-cfg() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([A-Za-z0-9_]*\).*/\1/p" $M/gbos.cfg 2>/dev/null | tail -n 1; }
-cpu() { setprop persist.graphics.egl ""; setprop persist.wm.debug.desktop_use_window_shadows ""; }
-kern() { dmesg | grep -i -E "panfrost|mali" | tail -n $1 | sed 's/^/    kernel: /' >> $L; }
-
-if [ "$MODE" = select ]; then
-  # persistent properties load asynchronously; set ours after, or last boot's stored value would win
-  i=0; while [ "$(getprop ro.persistent_properties.ready)" != true ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  mode=$(getprop ro.boot.gbos.gpu); src="kernel command line"
-  [ -n "$mode" ] || { mode=$(cfg gpu); src=gbos.cfg; }
-  [ -n "$mode" ] || { [ "$(getprop ro.boot.gbos.target)" = duet ] && mode=auto || mode=off; src="default for $(getprop ro.boot.gbos.target)"; }
-  log "gpu=$mode ($src), build $ID"
-  # auto only tries Mesa on a bound Panfrost GPU: none under QEMU, or on a Duet whose Panfrost didn't probe
-  gpudev=$(for r in /sys/class/drm/renderD*; do readlink $r/device/driver; done 2>/dev/null | grep -c panfrost)
-  if [ "$mode" = auto ] && [ "$gpudev" = 0 ]; then
-    mode=off; log "no render node driven by panfrost ($(ls /sys/class/drm | tr '\n' ' ')): CPU rendering"
-  fi
-  if [ "$mode" = auto ] && [ -s $S/gpu-failed ]; then
-    if [ "$(head -n 1 $S/gpu-failed)" = "$ID" ]; then
-      mode=off; log "the GPU failed before with this build ($(sed -n 2p $S/gpu-failed)): CPU rendering"
-      log "  to try again: gpu=on in gbos.cfg, delete gpu-failed, or a new image"
-    else rm -f $S/gpu-failed; log "gpu-failed is from another build: trying the GPU again"; fi
-  fi
-  case "$mode" in
-    auto|on) setprop persist.graphics.egl mesa; setprop persist.wm.debug.desktop_use_window_shadows false
-      log "GPU: persist.graphics.egl=mesa (Mesa Panfrost); desktop window shadows off"; start vendor.gbos-gpu-watch;;
-    *) cpu; log "CPU: persist.graphics.egl cleared, so ro.hardware.egl=$(getprop ro.hardware.egl) (ANGLE on SwiftShader)";;
-  esac
-  kern 20; exit 0
-fi
-
-# watch
-fail() {
-  { echo "$ID"; echo "$*"; } > $S/gpu-failed; cpu
-  log "FALLBACK to CPU rendering: $*"; kern 40
-  logcat -d -b main,crash -s SurfaceFlinger libEGL RenderEngine DEBUG | tail -n 80 | sed 's/^/    logcat: /' >> $L
-  log "restarting the framework (stop; start), no reboot"; sync
-  stop; sleep 2; start; exit 0
-}
-faults() { dmesg | grep -c -i -E "panfrost.*(timeout|fault|unhandled)"; }
-sf=; restarts=0; up=0; ok=
-while :; do
-  sleep 2
-  p=$(pidof surfaceflinger)
-  if [ -n "$p" ] && [ "$p" != "$sf" ]; then [ -n "$sf" ] && restarts=$((restarts + 1)); sf=$p; up=0; fi
-  [ -n "$p" ] && up=$((up + 2))
-  if [ -z "$ok" ]; then
-    e=$(logcat -d -b main,crash -s libEGL | grep -m 1 -E "couldn't find an OpenGL ES implementation|load_driver\(/vendor/lib64/egl/lib[A-Za-z0-9_]*_mesa")
-    [ -n "$e" ] && fail "Mesa didn't load: ${e#*: }"
-    [ $restarts -ge 2 ] && fail "SurfaceFlinger restarted $restarts times"
-    r=$(logcat -d -s SurfaceFlinger | grep "renderer  :" | tail -n 1)
-    case "$r" in
-      *Mali*|*Panfrost*|*panfrost*) ok=1; log "GPU works: ${r#*renderer  : }"
-        log "  $(logcat -d -s SurfaceFlinger | grep 'version   :' | tail -n 1 | sed 's/.*version   : //')"; kern 10;;
-      *renderer*) [ -n "$p" ] && fail "SurfaceFlinger renders on ${r#*renderer  : }, not the Mali";;
-      *) [ $up -ge 120 ] && fail "no renderer line from SurfaceFlinger after $up s";;
-    esac
-    [ "$(faults)" -ge 3 ] && fail "$(faults) GPU faults or timeouts in the kernel log before the UI came up"
-  else
-    # working: keep an eye on GPU hangs (a hung Mali leaves SurfaceFlinger alive on a frozen screen)
-    sleep 28; [ "$(faults)" -ge 10 ] && fail "$(faults) GPU faults or timeouts in the kernel log"
-  fi
-done
-EOF
-sudo chmod 755 $SV/bin/gbos-gpu.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-gpu.sh
-sudo tee $SV/etc/init/gbos-gpu.rc >/dev/null <<'EOF'
-service vendor.gbos-gpu /vendor/bin/gbos-gpu.sh select
-    user root
-    group root log graphics
-    disabled
-    oneshot
-    seclabel u:r:su:s0
-
-service vendor.gbos-gpu-watch /vendor/bin/gbos-gpu.sh watch
-    user root
-    group root log graphics
-    disabled
-    oneshot
-    seclabel u:r:su:s0
-
-# init.rc's post-fs-data runs load_persist_props itself (its load_persist_props_action is only queued, and runs
-# after "boot", i.e. after SurfaceFlinger has started). Vendor .rc files are parsed after init.rc, so this runs
-# after that load and before zygote-start and boot.
-on post-fs-data
-    exec_start vendor.gbos-gpu
-EOF
-sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos-gpu.rc
 unlabeled=$(sudo find $SV ! -type l ! -exec sh -c 'getfattr -n security.selinux "$1" >/dev/null 2>&1' _ {} \; -print)
 [ -z "$unlabeled" ] || { echo "staged vendor files without an SELinux label:" >&2; echo "$unlabeled" >&2; exit 1; }
 echo "vendor staged: $SV"

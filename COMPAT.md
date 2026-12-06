@@ -31,36 +31,37 @@ Status words:
 | 1 | Dec 5 | Dec 5 first build | "No bootable system": the `.zst` was written without decompressing | none |
 | 2 | Dec 5 | same, written correctly | Kernel loaded, black screen, rebooted | none |
 | 3 | Dec 6 00:56 | Dec 5 (MTK\_IRQ off) | Kernel without interrupts; the stick never appeared; panic | `build/duet-logs/20261206-010955` (pstore) |
-| 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, Wi-Fi, volume and power keys work | Photo of the screen only |
-| 5 | planned | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | | `GBOS-LOGS` |
+| 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
+| 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 
 ## Features, ranked
 
 | # | Feature | Status | Evidence | Next step |
 | --- | --- | --- | --- | --- |
 | 1 | **adb security** | **Broken** | `ro.adb.secure=0`, no keys: anyone on the same network gets a root shell over :5555 (checked in QEMU, Dec 6) | Require keys; the user's key goes on the stick's FAT partition |
-| 2 | **Graphics speed** (GPU) | **Untested** (in the boot 5 image) | Boot 4 rendered on the CPU (SwiftShader under ANGLE). Boot 5 has Mesa 25.3 Panfrost GLES from the kukui port, picked per boot with an automatic fallback to the CPU (`gpu.txt`, `gbos.cfg`) | Read boot 5's `gpu.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
+| 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; the logs that would name the renderer were lost) | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
 | 3 | **Speaker and microphone** | **Untested**, almost certainly not working | The audio HAL is the emulator's (ranchu), and nothing sets the MT8183 mixer routes | Test the hardware path directly (routes + tone), then point a HAL at the card |
-| 4 | **Battery level and charging** | **Untested** | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply` | Check the status bar while plugging and unplugging the charger |
+| 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
 | 5 | **Bluetooth** | **Broken** | Kernel modules not loaded (no `AF_BLUETOOTH`). The HAL aborts (`FD_SET: file descriptor -1`) every time Bluetooth is switched on (QEMU, Dec 6). `/dev/rfkill` denied | Load `hci_uart`/`btqca` (via ueventd modalias), fix `/dev/rfkill` permissions, check that the HAL takes `hci0` |
 | 6 | **Google sign-in, Play Store** | **Untested** | Setup reached on the Duet; not taken past it yet | Go through setup on the Duet |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
 | 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed) | The kukui port's IIO sensors sub-HAL |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
 | 10 | **Brightness** | **Untested** | PWM backlight built in; drm\_hwcomposer drives it | Brightness slider |
-| 11 | **Power button: sleep screen, power menu** | Keys **Work** (boot 4); actions **Untested** | | Short press and long press |
+| 11 | **Power button: sleep screen, power menu** | **Works** (boot 5) | Short press turns the screen off and on; long press opens the power menu; Restart from it works | – |
 | 12 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
 | 13 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
-| 14 | **Wi-Fi** | **Works** (boot 4) | Connected in setup on a first boot | Watch for the first-boot SDIO timeout the kukui port saw |
+| 14 | **Wi-Fi** | **Broken**: lists networks, never connects | The user (Dec 6): no boot has connected to a network; boot 4's "Wi-Fi works" was the network list. Boot 5: password entered, the network stays "Saved". Scanning works, so `ath10k_sdio`, `wlan0` and `wpa_supplicant` are up | Boot 6's logs (`wpa_supplicant`, `WifiService`, `ath10k` in kernel.txt) |
 | 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | – |
 | 16 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
-| 17 | **USB-C devices** (hub, Ethernet, storage) | The stick **Works**; the rest **Untested** | | Boot 5, through the user's hub (PD, HDMI, USB): the USB keyboard in Android, charging through the hub |
-| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | Boot 5: a monitor on the hub's HDMI port |
+| 17 | **USB-C devices** (hub, Ethernet, storage) | The stick and the hub's PD charging **Work** (boot 5); the rest **Untested** | | The USB keyboard in Android |
+| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | A monitor on the hub's HDMI port |
 | 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
 | 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
 | 21 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
 | 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL | After the eMMC install |
-| 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
+| 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | About 3 min from the USB boot to setup on boot 5's first boot. The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
+| 24 | **Logs on the stick** (`GBOS-LOGS`) | **Broken** on the Duet (boot 5); works in QEMU | Boot 5's logger wrote `README.txt`, `gbos.cfg` and `next-boot.txt` (`2`) at 09:13:08 UTC, then made no boot folder: no directory entry (not even a deleted one) and no log text anywhere on the partition. So it died or stopped right there; the console shows no disk or FAT errors at that time. Cause unknown | Boot 6: the logger reports each step to the kernel log (errors on the console), retries `mkdir`, and init starts it again at post-fs-data and boot completed if it died |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 | – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
