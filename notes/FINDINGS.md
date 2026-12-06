@@ -800,3 +800,9 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   `/metadata/gbos-logs.prev`.
 - `getprop ro.setupwizard.require_network` is empty. Setup's network step itself isn't testable here: QEMU's
   Ethernet is always up, and setup barely runs under TCG.
+- **Final image** (12:42): the `/metadata` logcat copy also keeps setup's and GmsCore checkin's info lines
+  (`SetupWizard`, `DesktopSetupWizard`, `PixelSetupWizard`, `Checkin`), since setup's decisions are logged at
+  info (warm boot: 51 such lines by boot completed; the copy 1.28 MB). `duet-logs.sh` tested as root on the
+  build host against the QEMU partitions on loop devices (`blkid -L` finds them as on the Duet): it collected the
+  boot folder and the copy; with an empty ext4 GBOS-LOGS, it kept a raw copy. That test found a bug (the copy loop
+  reused the output folder's variable, so the folder stayed root-owned), fixed before the boot.

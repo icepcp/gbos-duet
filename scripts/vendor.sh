@@ -270,7 +270,10 @@ set -- $M/boot-*; while [ $# -gt $KEEP ]; do rm -rf "$1"; shift; done
 [ -d $X ] && cp $D/info.txt $X/
 dmesg -w > $D/kernel.txt 2>&1 &
 ( while :; do logcat -b main,system,crash,events -v threadtime -f $D/logcat.txt -r 8192 -n 8 2>/dev/null; sleep 2; done ) &
-[ -d $X ] && ( while :; do logcat -b main,system,crash -v threadtime '*:W' -f $X/logcat-w.txt -r 256 -n 3 2>/dev/null; sleep 2; done ) &
+# (plus setup's and GmsCore checkin's decisions, logged at info: "Requesting checkin", "Check required OTA",
+# "Skip checkin since NETWORK_SKIPPED"; setup finishing is boot 7's goal)
+[ -d $X ] && ( while :; do logcat -b main,system,crash -v threadtime '*:W' SetupWizard:I DesktopSetupWizard:I \
+  PixelSetupWizard:I Checkin:I -f $X/logcat-w.txt -r 256 -n 3 2>/dev/null; sleep 2; done ) &
 ( i=0; while ! grep -q ' /sys/fs/pstore ' /proc/mounts && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
   if ls /sys/fs/pstore/* >/dev/null 2>&1; then mkdir $D/pstore-previous-boot; cp /sys/fs/pstore/* $D/pstore-previous-boot/; fi ) &
 probe $D GBOS-LOGS start; probe $X metadata start

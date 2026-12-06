@@ -135,7 +135,7 @@ Android's log only live in memory, so this is the copy you can read afterwards.
     every 10 minutes, at shutdown). "ok" means it did.
 - **A small copy on the `metadata` partition** (Android's own; ChromeOS shows it as a drive named **metadata**),
   folder `gbos-logs`: the newest boot's `steps.txt` (the logger's steps), `probes.txt`, `info.txt`, `kernel.txt`
-  (the last 1.5 MB) and `logcat-w.txt` (warnings and errors, up to 1 MB); `gbos-logs.prev` keeps the previous
+  (the last 1.5 MB) and `logcat-w.txt` (warnings and errors, plus setup's and Google checkin's decisions; up to 1 MB); `gbos-logs.prev` keeps the previous
   boot's steps and probes. It's there because boots 5 and 6 lost everything on the old FAT32 partition while
   this one kept Android's writes. It goes once GBOS-LOGS is shown to keep its logs.
 - `next-boot.txt` next to the folders holds the next boot's number.

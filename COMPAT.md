@@ -34,7 +34,7 @@ Status words:
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
-| 7 | planned | Dec 6 12:27 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `9d3393ae…58d67c4e`, `.zst` `e8419790…7b70510e` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | | |
+| 7 | planned | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | | |
 
 ## Features, ranked
 
@@ -112,11 +112,11 @@ logger checks that the stick returns what it wrote.
 - **Useful:** only the `/metadata` copy survives (the stick's region, not the filesystem); or the probes say "ok"
   while the files are gone in ChromeOS (the stick loses data at the reboot).
 
-**What the image changes from boot 6's** (Dec 6 12:27, `.img` sha256 `9d3393ae…58d67c4e`, `.zst` `e8419790…7b70510e`,
+**What the image changes from boot 6's** (Dec 6 12:42, `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553`,
 archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`):
 1. **Setup without a network:** mica's `ro.setupwizard.require_network=any` removed from product (`graft.sh`).
 2. **Logs:** `GBOS-LOGS` ext4 (uid 1000 root folder, so the Files app can zip in place); a copy on `/metadata`
-   (`gbos-logs/`: steps, probes, info, the last 1.5 MB of the kernel log, logcat warnings and errors up to 1 MB);
+   (`gbos-logs/`: steps, probes, info, the last 1.5 MB of the kernel log, logcat warnings and errors plus setup's and checkin's info lines, up to 1 MB);
    probes after mounting, at boot completed, every 10 min and at shutdown (`gbos-logsave: probe ...: ok` on the
    console). `duet-logs.sh` reads ext4 and collects the `/metadata` copy, plus a raw copy of `GBOS-LOGS` if it has
    no boot folder.
@@ -133,7 +133,9 @@ slow under TCG).
 **Tests (once setup is up):**
 1. **Setup:** at the Wi-Fi step choose **Skip** (or "Set up offline"); does setup reach the desktop?
 2. **After setup:** Wi-Fi from quick settings; Settings › Passwords & accounts (or Accounts) › Add account ›
-   Google; does the Play Store open?
+   Google; does the Play Store open? Never install a system update. Ignore a "finish setting up" notification
+   (it would run setup's online steps, update check included); if adding the account leads to an update
+   screen, back out and note its words.
 3. **A web page** (Chrome, or Settings › About › Legal information): does the screen flicker (#25)?
 4. **Brightness**, the **USB keyboard**, **HDMI** on the hub, **Bluetooth** on (a crash is expected).
 
@@ -142,7 +144,7 @@ slow under TCG).
    ```
    cd ~/Downloads
    scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot7.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be e84197903eb9a2f47bd6343fe7ff12d1105a68ece1e415cef9a037087b70510e
+   sha256sum gbos-duet-usb.img.zst          # must be a03fad1a98c18528ffb6a5fff699673db2c4452e40e9badcb049e09477765553
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
