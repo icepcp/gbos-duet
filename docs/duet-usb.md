@@ -149,6 +149,7 @@ Android's log only live in memory, so this is the copy you can read afterwards.
 **Black or frozen screen after the GPU update** (Dec 6 images on): if the screen stays black or frozen for more
 than about 3 minutes, hold power for 10 s, start ChromeOS, open **Files › GBOS-LOGS › gbos.cfg**, delete the `#`
 in front of `gpu=off`, save, and boot the stick again. It then draws with the CPU. Send that first boot's folder.
+From ChromeOS's console instead (VT2, stick in): `sudo sed -i 's/^#gpu=off/gpu=off/' /media/removable/GBOS-LOGS/gbos.cfg`.
 
 **"No bootable system found" (or similar) right after Ctrl+U:** the firmware didn't accept anything on the stick.
 1. Check the stick as in step 2: five partitions, starting with `KERN-A`. No partition table usually means the

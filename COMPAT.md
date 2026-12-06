@@ -91,8 +91,8 @@ list comes from boot 5's logs.
 boot leaves its logs on the stick. QEMU has no Mali, so this boot is the GPU's first real test.
 - **Success:** the UI is clearly smoother than on boot 4, and `GBOS-LOGS/boot-00001_*/gpu.txt` says
   `GPU works: Mali-G72 (Panfrost)` (or similar). `kernel.txt`, `logcat.txt` and `props-boot-completed.txt` are there.
-- **Useful partial result:** the boot falls back to the CPU by itself. The screen goes black for a few seconds
-  while the framework restarts, then the UI looks like boot 4. `gpu.txt` then says `FALLBACK` and why, with the
+- **Useful partial result:** the boot falls back to the CPU by itself. The screen goes black for up to about a
+  minute while the framework restarts, then the UI looks like boot 4. `gpu.txt` then says `FALLBACK` and why, with the
   kernel's GPU lines and SurfaceFlinger's log: that's what the next fix works from.
 - **Failure:** a black or frozen screen that doesn't recover within about 3 minutes (see Recovery), no boot folder,
   or something that worked on boot 4 stops working.
@@ -131,7 +131,7 @@ root to anyone on the same Wi-Fi**, as on boot 4; keys come with boot 6.
    hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/gbos-duet-usb.img.zst .
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot5.img.zst gbos-duet-usb.img.zst
    sha256sum gbos-duet-usb.img.zst          # must be d460ef36e2147b2dbb85b78c8b5083ef2112bc385d0f8f9b5256e97bf675b92f
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
@@ -151,7 +151,8 @@ root to anyone on the same Wi-Fi**, as on boot 4; keys come with boot 6.
 - **Black or frozen screen for more than about 3 minutes** (the GPU "works" but draws nothing, a case the
   fallback can't see): hold power for 10 s, start ChromeOS, open **Files › GBOS-LOGS › gbos.cfg**, delete the `#`
   in front of `gpu=off`, save, and boot the stick again: it draws with the CPU, as on boot 4. Send the first boot's
-  folder too.
+  folder too. From the console instead (VT2, stick in): `sudo sed -i 's/^#gpu=off/gpu=off/'
+  /media/removable/GBOS-LOGS/gbos.cfg`.
 - **Hang or reboot loop with no `boot-*` folder:** the kernel died before Android. Run `duet-logs.sh` in VT2
   (`docs/duet-usb.md`, "If it doesn't come up") and send its `summary.txt`.
 - ChromeOS on the eMMC is never touched. The Dec 6 06:48 image (logs, no GPU) is archived on the build host.
