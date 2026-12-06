@@ -91,7 +91,7 @@ if [ -n "$mdev" ]; then
   if [ -z "$Mt" ]; then mmnt=/tmp/gbos-meta-ro; mkdir -p $mmnt; rmount "$mdev" $mmnt && Mt=$mmnt || mmnt=; fi
   if [ -n "$Mt" ]; then
     mkdir -p metadata-copy; run ls -laR "$Mt" > metadata-copy/ls.txt
-    for d in gbos-logs gbos-logs.prev; do [ -d "$Mt/$d" ] && cp -r "$Mt/$d" metadata-copy/; done
+    for md in gbos-logs gbos-logs.prev; do [ -d "$Mt/$md" ] && cp -r "$Mt/$md" metadata-copy/; done
   fi
   [ -n "$mmnt" ] && umount $mmnt
 fi
