@@ -144,8 +144,8 @@ This boot also gives the baseline boot time.
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
    lsblk /dev/sda                           # six partitions, sda1 to sda6
    ```
-   Use whichever decompress step worked for you last time if `zstd` isn't there. The image is new from the
-   partition table up (super grew to 7 GiB), so it's a full write this once.
+   That's the same `zstd -dc ... | dd` that worked for boot 4. The image is new from the partition table up (super
+   grew to 7 GiB), so it's a full write this once.
 2. On the Duet: power on and choose **Boot from external disk** in the developer screen's menu (volume keys
    move, power selects).
 3. Do the secondary tests.

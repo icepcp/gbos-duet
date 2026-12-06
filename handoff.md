@@ -366,7 +366,7 @@ product is 1.9 GB, system 1.0 GB.
 2. **Write only what changed: block deltas (next, after boot 5).** The image is now reproducible (fixed super
    size, mkfs ids, GPT GUIDs and FIT timestamp; see "Duet live USB" step 6), so two builds differ only in the MiB
    blocks that really changed: KERN-A and the parts of super holding a changed partition, plus super's LP
-   metadata. `mkdelta` on the build host would list those blocks and pack them (gzip, which ChromeOS has); a
+   metadata. `mkdelta` on the build host would list those blocks and pack them (zstd, which the user's ChromeOS has: `zstd -dc | dd` wrote boot 4's stick); a
    `duet-update.sh` in VT2 would check that the stick holds the expected base build, then `dd` each block in
    place. For a vendor or kernel change that's tens of MB to copy and a few hundred MB to write, instead of 2.2 GB
    and 14 GiB, and the stick's `/data` (setup, Wi-Fi) survives, as after an OTA. A wipe (zeroing metadata, which

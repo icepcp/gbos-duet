@@ -57,8 +57,8 @@ verification back on: that wipes the Duet back to stock ChromeOS.
 partition table, and the Duet says it found no bootable system. Decompress while writing, to the whole stick
 (`/dev/sdX`, not a partition like `/dev/sdX1`). **Double-check the device name.**
 
-From the Duet itself, in ChromeOS's console (VT2, see above; this is how the user writes it), with the stick and a
-USB keyboard on a USB-C hub:
+From the Duet itself, in ChromeOS's console (VT2, see above; this is how the user writes it, and ChromeOS has
+`zstd`), with the stick and a USB keyboard on a USB-C hub:
 
 ```
 cd ~/Downloads
