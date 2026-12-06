@@ -51,6 +51,13 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
     servers switch on once online (COMPAT #25; boot 6's "flicker" was very likely the same). Also the emulator's
     MultiDisplayProvider flooding logcat. Boot 8 swaps in TFLite 2.11.0 built for ARMv8.0 (Maven Central), drops
     MultiDisplayProvider, and removes the logs' `/metadata` backup and probes (ext4 works).
+  - **Attempt 8 (Dec 6 16:12, image of 15:27): stable online for ~8 h.** SystemUI ran the back gesture's model on
+    the ARMv8.0 TFLite (COMPAT #25 fixed); back swipe, Google sign-in and the Play Store work. Broken: web pages in
+    Chrome (its GPU process crash-looped on the emulator's SwiftShader Vulkan, #28), the brightness slider (the
+    composer couldn't write the root-owned backlight, #10), Bluetooth (no controller: GKI's 8250 core had no ports,
+    so the UART never probed, and the modules weren't loaded, #5). The user's Bluetooth keyboard works only in
+    ChromeOS. Boot 9 drops Vulkan on the Duet, chowns the backlight, adds `8250.nr_uarts=4` and loads `hci_uart`,
+    and carries the 8b hardware list (#27) and the removal of `bt_vhci_forwarder`.
 - **Not done:** audio and sensors HALs, suspend, install to eMMC.
   SELinux is still permissive.
 
@@ -310,6 +317,10 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | Logs | ChromeOS's crash reporter takes the failed boot's `dmesg-ramoops` record out of pstore at boot, and without crash-report consent keeps nothing (`/var/spool/crash` stays empty). Only `console-ramoops` survives | Make the console record complete (see Console). `duet-logs.sh` also saves crash\_reporter's lines from `/var/log/messages` and the ramoops settings |
 | Logs (Duet) | Nothing Android logs survives where you can read it: dmesg and logcat are in RAM, and `/data` is metadata-encrypted | The stick's own log partition (ext4 since boot 7, FAT32 before), written by `gbos-logsave` (`e2fsck -p` before mounting, a `sync` every 15 s). Boot 7's backup copy on `/metadata` and read-back probes went once ext4 kept everything |
 | Logs (Duet's stick) | On boots 5 and 6, nothing written through the mounted FAT32 reached the stick ("Generic External", usb-storage, no caching mode page), while ext4 `/metadata` kept its writes. QEMU can't show this: its disk is virtio-scsi `scsi-hd` | Test storage changes on the Duet with probes (write, `sync`, `echo 3 > drop_caches`, read back) and raw partition copies from ChromeOS, not only in QEMU |
+| Vulkan | `ro.hardware.vulkan=pastel` in `vendor/build.prop` offered SwiftShader Vulkan on the Duet; Chrome ran its ANGLE on it and its GPU process crash-looped (pages flicker) | The command line picks the driver: pastel only in `run_qemu.sh`; the Duet has none and no Vulkan features |
+| Serial ports (GKI) | `SERIAL_8250_RUNTIME_UARTS=0`: the 8250 core never registers, every MediaTek UART fails with -EINVAL, so no Bluetooth (its chip is on UART1) | `8250.nr_uarts=4` in `kernel/cmdline-duet.txt` |
+| Backlight | drm\_hwcomposer (`system:graphics`) can't write root-owned `/sys/class/backlight/*/brightness`; each failure drops a frame (black flash) | `gbos.rc` chowns `brightness` and `bl_power` at early-boot |
+| `find /` in a test shell | Walking `/proc` oopsed our kernel in `proc_map_files_readdir` (QEMU) and rebooted it | Search specific paths, never `/` |
 | Hardware features | The emulator's vendor declares and simulates a phone's hardware (fingerprint, cameras, UWB, vibrator, phone sensors), so setup offered fingerprint enrollment | `vendor.sh` step 3b: remove the simulations, `gbos-duet-hardware.xml` withdraws the rest; check with `pm list features` |
 | Native code in mica's apps | Mica's APKs bundle libraries built for ARMv8.2 that only load on some code paths, e.g. SystemUI's TFLite once Google's servers enable the back gesture's model (boot 7 crash loop). QEMU never reached it | `scripts/apk_isa_scan.sh` scans every library inside every APK; `isa_realhits.sh` separates code from data. Rerun it whenever mica's apps change. Fix by swapping in a same-version ARMv8.0 build (TFLite from Maven) |
 | Setup (online) | The device presents itself as a Dell mica on its factory build (`ro.build.fingerprint` from mica's product), so Google's checkin requires an update in setup that nothing here can install: an endless loop | `ro.setupwizard.require_network` removed from product (`graft.sh`): skip the network in setup, add Wi-Fi and the account afterwards |
@@ -366,8 +377,11 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [x] Wi-Fi: works (Dec 6), connected during setup on a first boot. If `wlan0` is ever missing on a first boot:
   the SDIO firmware download timed out during the first-boot disk writes (kukui port); unbind/bind
   `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
-- [ ] Bluetooth: firmware is in place; load `hci_uart`/`btqca` from `gbos.rc` and check that the emulator's BT
-  HAL takes `hci0` over the mgmt socket.
+- [ ] Bluetooth: firmware, `8250.nr_uarts=4`, the `hci_uart` load, the rfkill rule and the APCF property are in
+  the boot 9 image (QEMU: the HAL waits for `hci0`). Check on the Duet that `hci0` comes up configured and the
+  HAL takes it over the mgmt socket; if unconfigured, set the address from the VPD (FINDINGS, "Boot 8 on the Duet").
+- [ ] Chrome on the Mali (boot 9: no Vulkan); brightness (boot 9: backlight chown): confirm on the Duet.
+- [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
 - [ ] Audio: the MT8183 machine driver is built in. Krane has no headphone jack: speaker and built-in mic only.
   The mixer routes are in `notes/HARDWARE.md`; then the HAL's card/device in place of ranchu's.
 - [ ] Sensors: cros-ec accelerometer/light are in the kernel (IIO). Needs a sensors HAL (the ranchu multihal is

@@ -927,3 +927,74 @@ find service". No new crashes (only the known Bluetooth HAL abort).
 gbos86 enables hardware paths only when it detects the device (its fingerprint HAL only for USB 27c6:6384). The
 Duet is one fixed device, so a static list is the equivalent; detection at boot would only matter for removable
 hardware (USB webcams, USB fingerprint readers), whose features Android reads from read-only partitions at boot.
+
+## Boot 8 on the Duet: stable online; Chrome, brightness and Bluetooth broken (Dec 6–7)
+
+The user flashed the 15:27 "boot8" image (not 8b). One session of ~8 h, all of it in the logs (6 of 9 logcat
+slots; `build/duet-logs/boot8/gbos-logs-20261207-004710`). The clock jumps from 16:xx UTC to 00:xx once the
+network time arrives; it's one boot.
+
+- **#25 fixed.** SystemUI (one pid all session) loaded the Maven TFLite from inside its APK
+  (`nativeloader: Load /system_ext/priv-app/SystemUITitan/SystemUITitan.apk!/lib/arm64-v8a/libtensorflowlite_jni.so`)
+  while online, and never crashed. The back swipe works (the user). DesktopRecorder loaded its own TFLite too (no
+  real hits in the ISA scan) without a crash.
+- **Chrome (#28).** The user: pages and the tab strip flicker and never show; the new tab page and the address bar
+  are fine (both are Android views; page content and the tab strip come from Chrome's GPU process). The GPU process
+  (`privileged_process*`) crashed 14 times in 40 s. Its log: Chrome's own ANGLE (`2.1.27954`, not the system's) on
+  `Vulkan 1.3.0 (SwiftShader Device (LLVM 16.0.0))`, then SwiftShader `UNSUPPORTED: exportInfo->handleTypes
+  0x00000010 (supports 0x00000001)` (0x10 = SYNC_FD) and `[FATAL:base/files/scoped_file.cc:45] Check failed: . :
+  Bad file descriptor (9)` (SIGTRAP); later restarts died on a null pointer at the same place. SwiftShader was the
+  QEMU-era Vulkan (`vulkan.pastel.so`, for ANGLE when there was no GPU); `ro.hardware.vulkan=pastel` sat in
+  `vendor/build.prop`, so the Duet offered it to apps even after Mesa took over GLES. Fix: the Duet has no Vulkan.
+  `libvulkan.so` reads only `ro.hardware.vulkan`, `ro.board.platform` (empty here) and `ro.vulkan.apex`, so an empty
+  `ro.hardware.vulkan` means no driver (the emulator's `vulkan.ranchu.so` is never considered). QEMU keeps pastel
+  through its own command line, since its ANGLE needs it. Under QEMU, Chrome uses the system ANGLE as its GL (the
+  system EGL is ANGLE there) and showed no GPU crash, so QEMU can't confirm the Duet fix.
+  PanVK on the Mali-G72 is no alternative for now: Mesa refuses Bifrost v6 unless
+  `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` and reports Vulkan 1.0 (the kukui port's `docs/vulkan.md`, which also needed
+  Mesa patches for Geekbench). ANGLE needs Vulkan 1.1.
+- **Brightness (#10).** drm\_hwcomposer found the panel's backlight ("Associated backlight backlight_lcd0 with
+  display 0") and ran the slider, but every write failed: `Failed to set brightness to N at
+  /sys/class/backlight/backlight_lcd0/brightness (13)` (EACCES; SELinux is permissive, so it's the file mode).
+  The HWC3 frontend returns the error with the frame's commands, so SurfaceFlinger's `presentOrValidate` failed
+  (`BAD_PARAMETER`) and the frame was lost: the black flash. All 104 such failures came with brightness commands.
+  The composer service (Cuttlefish's APEX, `hwc3-drm.apex.rc`) runs as `system`, group `graphics`; `gbos.rc` now
+  hands it the files at early-boot, as the kukui port's `init.kukui.rc` does.
+- **Bluetooth (#5).** Not one HCI line in the kernel log: no controller. Two reasons:
+  1. The modules (`hci_uart` and its dependencies) were never loaded.
+  2. The Bluetooth chip sits on UART1 (`serial@11003000`, `qcom,qca6174-bt` serdev child), and both UARTs failed:
+     `mt6577-uart 11002000.serial: probe with driver mt6577-uart failed with error -22`. There is no "Serial:
+     8250/16550 driver" line: GKI sets `SERIAL_8250_RUNTIME_UARTS=0`, `serial8250_init()` returns -ENODEV when
+     `nr_uarts` is 0, the 8250 uart driver is never registered (`drv->nr` = 0), and `uart_add_one_port()` refuses
+     every port with -EINVAL. `8250.nr_uarts=4` on the command line fixes it (QEMU: "4 ports"; ports are
+     registered past the initial count as needed). ttyS0 becomes the AP debug UART, where userdebug init runs its
+     console shell: reachable only with a SuzyQ cable.
+
+  The emulator's HAL (`android.hardware.bluetooth-service.default`, AOSP's `net_bluetooth_mgmt`) opens
+  `/dev/rfkill` to unblock, asks the mgmt socket for `MGMT_OP_READ_INDEX_LIST` and waits for `MGMT_EV_INDEX_ADDED`,
+  then binds the HCI user channel. Without `AF_BLUETOOTH` its socket was -1, and `FD_SET(-1)` aborted it (FORTIFY);
+  the stack then aborted on `initializationComplete`. With the modules (QEMU), it opens rfkill and logs "waiting
+  for hci interface 0".
+
+  **Open risk, the address.** READ_INDEX_LIST lists only configured controllers. `btqca` compares the chip's
+  address after the NVM download with the NVM file's default; if they match, it sets
+  `HCI_QUIRK_USE_BDADDR_PROPERTY` and needs `local-bd-address` in the device tree, or the controller stays
+  unconfigured and the HAL never sees it. linux-firmware's `nvm_00440302_i2s_eu.bin` carries a nonzero default.
+  The upstream krane DTS has no `bluetooth0` alias for the bootloader to fill an address through. The kukui
+  LineageOS port runs Bluetooth HID on krane with the same NVM and the same HAL design and no address handling,
+  so the module most likely reports its own (OTP) address. Boot 9's logs decide it: `info.txt` (controllers,
+  device-tree address present or not), the kernel's "QCA setup on UART is completed", and the HAL's "hci interface 0
+  found/ready" or "not found". If it's unconfigured, a small mgmt tool can set the address
+  (`MGMT_OP_SET_PUBLIC_ADDRESS`) from the VPD; `duet-logs.sh` now records which VPD keys ChromeOS has.
+  Also from the kukui port: QCA6174A answers the APCF vendor query (LE_ADV_FILTER) with a truncated opcode and the
+  stack aborts; `bluetooth.le.disable_apcf_extended_features=1` avoids it (also in trogdor's LineageOS).
+- **`bt_vhci_forwarder`** ran on the Duet: the emulator's bridge between `/dev/vhci` and the host's virtual
+  controller. Removed (with `hci_vhci` loaded it would add a fake controller).
+- **Dell's apps** (#29): repair mode (`BootCompletedReceiver`), Tips and Task Manager crashed on "Failed to bind to
+  vendor.google.desktop.serviceability.VendorServiceabilityService".
+- **`drmhwc: could not create drm fb -22`** (126, at app launches): MT8183's DRM keeps the 64×64 minimum
+  framebuffer size, and the status bar is 42 px wide in panel orientation (the kukui port's
+  `mtk-drm-mt8183-min-fb-size.patch`, which sets 1×1). With the `client` backend nothing goes on a plane anyway.
+- **A kernel oops from a test command (QEMU):** `find /` in a root adb shell crashed our kernel in
+  `proc_map_files_readdir` → `down_read_killable` (null `mmap_lock`, a process exiting during the walk), and QEMU
+  rebooted. Not seen on the Duet; nothing there walks `/proc/*/map_files`. Test scripts must not run `find /`.

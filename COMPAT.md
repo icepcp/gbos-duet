@@ -35,22 +35,23 @@ Status words:
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
 | 7 | Dec 6 14:26 | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | **Setup finished** (Wi-Fi skipped). The logs survived (ext4; every probe "ok"). Wi-Fi connected after setup; HDMI works. ~3 min after going online, SystemUI crash-looped (SIGILL in its TFLite library, #25) until the screen stayed black; Restart from the power menu | `build/duet-logs/boot7` |
-| 8 | planned | Dec 6 16:31 ("boot8b"; the 15:27 "boot8" was announced, then replaced before use): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup, only the Duet's hardware declared: `.img` sha256 `adc0d0c9…4632b1c7d1`, `.zst` `824bf9dc…4b90ef8a` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst`) | | |
+| 8 | Dec 6 16:12 | Dec 6 15:27 ("boot8"; the 16:31 "boot8b", which adds the hardware list, was announced but not used): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup: `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`) | **Stable online, ~8 h** ("relatively stable now and no issues", the user): SystemUI loaded the ARMv8.0 model library and kept running. Back swipe works; Google sign-in and the Play Store work. Chrome: pages and the tab strip flicker and never show (#28). Brightness slider: a black flash, no change (#10). Bluetooth: crashes when switched on (#5); the user's Bluetooth keyboard works in ChromeOS only | `build/duet-logs/boot8/gbos-logs-20261207-004710` (whole session) |
+| 9 | planned | Dec 6 17:41 ("boot9"): no Vulkan on the Duet (Chrome on the Mali), backlight writable, Bluetooth driver (UART, modules, rfkill), the hardware list (8b), no `bt_vhci_forwarder`: `.img` sha256 `68b64fda…83392309`, `.zst` `7d0d84e7…87440d4e` (archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`) | | |
 
 ## Features, ranked
 
 | # | Feature | Status | Evidence | Next step |
 | --- | --- | --- | --- | --- |
 | 1 | **adb security** | **Closed on the Duet** (boot 6 image) | Was: `ro.adb.secure=0`, no keys, adbd on :5555, so anyone on the same network got a root shell (checked in QEMU, Dec 6). Now adbd listens on TCP only with `androidboot.gbos.adbtcp=1`, which only `run_qemu.sh` passes. The build host can't reach the Duet anyway | If adb on the Duet is ever needed: keys, the user's key on the stick's FAT partition |
-| 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; the logs that would name the renderer were lost) | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
+| 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; boot 8's logs: SurfaceFlinger draws with "Mesa, Mali-G72 (Panfrost), OpenGL ES 3.1 Mesa 25.3.3") | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
 | 3 | **Speaker and microphone** | **Untested**, almost certainly not working | The audio HAL is the emulator's (ranchu), and nothing sets the MT8183 mixer routes | Test the hardware path directly (routes + tone), then point a HAL at the card |
 | 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
-| 5 | **Bluetooth** | **Broken** | Kernel modules not loaded (no `AF_BLUETOOTH`). The HAL aborts (`FD_SET: file descriptor -1`) every time Bluetooth is switched on (QEMU, Dec 6). `/dev/rfkill` denied | Load `hci_uart`/`btqca` (via ueventd modalias), fix `/dev/rfkill` permissions, check that the HAL takes `hci0` |
+| 5 | **Bluetooth** | **Broken**; fix in the boot 9 image (QEMU: driver ready, no controller there) | Boot 8: the user toggled it; the HAL aborted each time (`FD_SET: file descriptor -1`, 10 times) and the stack with it. No controller ever existed: the Bluetooth chip's UART failed to probe (`mt6577-uart 11003000.serial ... error -22`), because GKI's 8250 core has no ports (`SERIAL_8250_RUNTIME_UARTS=0`): it never registers, and every port gets -EINVAL. The modules weren't loaded either. Boot 9: `8250.nr_uarts=4`, `hci_uart` at early-boot, `/dev/rfkill` for the `bluetooth` user, `bluetooth.le.disable_apcf_extended_features=1` (the QCA6174A's vendor-command quirk; kukui port), `bt_vhci_forwarder` removed. QEMU: 4 ports, the modules load, the HAL opens rfkill and waits for `hci0` instead of aborting | Duet: "QCA setup on UART is completed", `hci0`, the HAL's "hci interface 0 found/ready", then the user's keyboard pairs. If the controller comes up without an address (unconfigured; the HAL only sees configured ones), set one from the VPD (`duet-logs.sh` now records where ChromeOS gets it) |
 | 6 | **Google sign-in, Play Store** | **Untested** | Setup reached on the Duet; not taken past it yet | Go through setup on the Duet |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
 | 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed). The features are declared (accelerometer, gyroscope, light; #27), the sensors not yet there | The kukui port's IIO sensors sub-HAL |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
-| 10 | **Brightness** | **Untested** | PWM backlight built in; drm\_hwcomposer drives it | Brightness slider |
+| 10 | **Brightness** | **Broken** (boot 8); fix in the boot 9 image | The slider flashed black at each step and the brightness never changed (the user). drm\_hwcomposer runs as `system:graphics` and the backlight files are root's: 127 writes failed with EACCES (`Failed to set brightness ... (13)`), and each failed command failed its frame (79 `presentOrValidate ... BAD_PARAMETER` during the sweep). Boot 9: `gbos.rc` gives `brightness` and `bl_power` to `system:graphics`, mode 0664, at early-boot (the kukui port does the same) | Duet: no "Failed to set brightness" while sliding; the logger notes the files' owner |
 | 11 | **Power button: sleep screen, power menu** | **Works** (boot 5) | Short press turns the screen off and on; long press opens the power menu; Restart from it works | – |
 | 12 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
 | 13 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
@@ -65,9 +66,11 @@ Status words:
 | 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL. New versions come as new images. Setup's update check loops (#26) | After the eMMC install |
 | 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | About 3 min from the USB boot to setup on boot 5's first boot. The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
 | 24 | **Logs on the stick** (`GBOS-LOGS`) | **Fixed** (boot 7 image) | Boots 5 and 6 lost every write made through the mounted FAT32 partition (cause unknown). Boot 7 made it ext4: the whole session survived, and every probe (start, boot completed, every 10 min, shutdown) read back "ok", on the stick's partition and in the `/metadata` copy | Boot 8's image drops the `/metadata` copy and the probes (one logger, not two) |
-| 25 | **SystemUI crash loop once online** (was "web pages flicker", boot 6) | **Blocker**; fix in the boot 8 image, tested under QEMU | Boot 7: ~3 min after Wi-Fi connected, SystemUI died every ~2.5 s with SIGILL (`ldaprb`, ARMv8.3) in mica's TensorFlow Lite, loading the back gesture's on-device model. Google's servers switch that model on (DeviceConfig `systemui/use_back_gesture_ml_model`) once the device is online, so QEMU never hit it. Boot 6's flicker came with turning Wi-Fi on (the user): very likely the same. Fix: the same TFLite version (2.11.0) from Maven Central, built for ARMv8.0; under QEMU it runs SystemUI's model where mica's dies (FINDINGS, "Boot 7 on the Duet") | Boot 8: online for 10+ min, no restarts; back swipe from either edge. **Proof the model ran**, from logcat (whole session now): SystemUI's pid logs `tflite` "Created TensorFlow Lite XNNPACK delegate" = fixed; `BackGestureTfClassifier` "Load TFLite file error" or "cannot predict; model not loaded" = still broken; neither = the flag never arrived, unconfirmed |
+| 25 | **SystemUI crash loop once online** (was "web pages flicker", boot 6) | **Fixed** (boot 8) | Boot 7: ~3 min after Wi-Fi connected, SystemUI died every ~2.5 s with SIGILL (`ldaprb`, ARMv8.3) in mica's TensorFlow Lite, when Google's servers enabled the back gesture's model. Boot 8 carries Maven Central's 2.11.0 (ARMv8.0) in `SystemUITitan.apk`. On the Duet, SystemUI loaded it (`nativeloader: Load .../SystemUITitan.apk!/lib/arm64-v8a/libtensorflowlite_jni.so`, online) and the same SystemUI process ran the whole ~8 h session | – |
 | 26 | **Finishing setup** | **Fixed** (boot 7 image), offline | Online, setup required an update that can't be installed here (boot 6: the device presents itself as a Dell mica on its factory build). Boot 7 removed `ro.setupwizard.require_network=any`, so Wi-Fi can be skipped; setup reached the desktop. Online setup still loops | A newer mica fingerprint may end the loop (see #22 and the update plan in `handoff.md`) |
-| 27 | **What Android thinks the Duet has** | **Fixed** (boot 8b image; QEMU-checked) | Setup offered to enroll a fingerprint (boot 7, the user): the emulator's vendor declares a phone's hardware and simulates it. Android believed in a fingerprint reader, three cameras (a rendered scene), UWB, Thread, a context hub, a vibrator and five sensors the Duet lacks. Now the simulations are gone and `gbos-duet-hardware.xml` withdraws what's missing: the feature list is Wi-Fi, Bluetooth, Ethernet, touch, speaker and mic, accelerometer, gyroscope, light | Camera features return with a camera driver (#20); USB webcams and readers would need detection at boot (gbos86-style) |
+| 27 | **What Android thinks the Duet has** | **Fixed** in the boot 8b image (QEMU-checked); not yet seen on the Duet (boot 8 used the 15:27 image), so in boot 9 | Setup offered to enroll a fingerprint (boot 7, the user): the emulator's vendor declares a phone's hardware and simulates it. Android believed in a fingerprint reader, three cameras (a rendered scene), UWB, Thread, a context hub, a vibrator and five sensors the Duet lacks. Now the simulations are gone and `gbos-duet-hardware.xml` withdraws what's missing: the feature list is Wi-Fi, Bluetooth, Ethernet, touch, speaker and mic, accelerometer, gyroscope, light. Boot 9 also withdraws Vulkan (#28) | Camera features return with a camera driver (#20); USB webcams and readers would need detection at boot (gbos86-style) |
+| 28 | **Web pages in Chrome** | **Broken** (boot 8); fix in the boot 9 image | Pages and the tab strip flickered and never showed; the new tab page and the address bar were fine (the user). Chrome's GPU process crashed 14 times in 40 s: Chrome ran its own ANGLE on Vulkan, and the only Vulkan driver was the emulator's SwiftShader (CPU). SwiftShader can't export the sync fds Chrome asks for (`UNSUPPORTED: exportInfo->handleTypes 0x10`), so Chrome closed fd -1 (`Check failed: Bad file descriptor`, SIGTRAP), then null derefs. Boot 9 has no Vulkan driver on the Duet (`ro.hardware.vulkan` empty; the loader reads only that, `ro.board.platform` and `ro.vulkan.apex`) and no Vulkan features, so Chrome and apps use GLES on the Mali. QEMU can't show it: there Chrome draws through the system's own ANGLE (GL) and its GPU process never crashed | Duet: zero "GPU process has crashed"; a page shows. Vulkan for games later: the Mali's PanVK reports only Vulkan 1.0 on Bifrost v6 and must be forced (`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`, kukui port) |
+| 29 | **Dell's service apps** (repair mode, Tips, Task Manager) | **Broken**, minor | Each crashed once or twice (boot 8): "Failed to bind to vendor.google.desktop.serviceability.VendorServiceabilityService", a Dell vendor service our vendor doesn't have | Stub the service, or disable the apps |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 | – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
@@ -81,7 +84,13 @@ list comes from boot 5's logs.
 | --- | --- | --- |
 | `dlkm_loader: Failed to insmod ...` + abort and backtrace | **Fixed** (Dec 6 06:48 image; confirm on boot 5) | The emulator kernel's modules can't load into ours. Now only runs on the default QEMU guest |
 | `goldfish-logcat` restarting every 5 s | **Fixed** (17:51 image) | Emulator-only service, disabled |
-| Bluetooth HAL tombstones (`FORTIFY: FD_SET: file descriptor -1`) | **Broken** | Feature #5 |
+| Bluetooth HAL tombstones (`FORTIFY: FD_SET: file descriptor -1`), then `hci_backend_aidl.cc:43 initializationComplete` aborts in the stack (boot 8: 10 each) | **Broken**; fix in the boot 9 image | Feature #5: no controller (the UART never probed, the modules weren't loaded) |
+| `mt6577-uart 11002000.serial` / `11003000.serial: probe ... failed with error -22` (boot 8) | **Fixed** (boot 9 image; QEMU: "Serial: 8250/16550 driver, 4 ports") | GKI's `SERIAL_8250_RUNTIME_UARTS=0`: the 8250 core never registers. `8250.nr_uarts=4`. ttyS0 is the AP debug UART (SuzyQ): init's userdebug console shell runs there, reachable only with the cable |
+| `bt_vhci_forwarder: Unable to open /dev/vhci` (boot 8) | **Fixed** (boot 9 image) | The emulator's virtual Bluetooth bridge; removed |
+| Chrome `GPU process exited unexpectedly`, `Check failed: . : Bad file descriptor (9)`, SwiftShader `UNSUPPORTED: exportInfo->handleTypes 0x00000010` (boot 8) | **Fixed** (boot 9 image; Duet check pending) | Feature #28 |
+| `drmhwc: Failed to set brightness to N at /sys/class/backlight/backlight_lcd0/brightness (13)`, `Failed to turn backlight on at .../bl_power`, `SurfaceFlinger: presentOrValidate failed ... BAD_PARAMETER` (boot 8) | **Fixed** (boot 9 image; Duet check pending) | Feature #10 |
+| `drmhwc: could not create drm fb -22` + `Failed to rm fb` (boot 8: 126, at app launches) | Open (low) | MT8183's DRM keeps the 64×64 minimum framebuffer size; a 42 px status bar buffer fails AddFB2. Harmless with the `client` backend (everything is GPU-composited anyway); the kukui port's `mtk-drm-mt8183-min-fb-size.patch` is needed once drm\_hwcomposer composes with planes |
+| `AndroidRuntime: ... Failed to bind to vendor.google.desktop.serviceability.VendorServiceabilityService` (boot 8) | Open (minor) | Feature #29 |
 | `Fatal signal 4 (SIGILL) ... (SysUiBg) ... (ndroid.systemui)`, `#00 ... SystemUITitan.apk!libtensorflowlite_jni.so` (boot 7) | **Fixed** (boot 8 image; QEMU-tested) | Feature #25: mica's TFLite uses ARMv8.3 instructions; the back gesture's model loads once Google's servers enable it |
 | `MultiDisplayService: failed to open multiDisplay pipe, retry` / `android_emulator_multidisplay_JNI: Error opening multidisplay pipe -104`, ~12,000 a second (boot 7) | **Fixed** (boot 8 image) | The emulator's extra-display app looking for the emulator's host; removed (`graft.sh`) |
 | `ueventd: Failed to symlink /dev/block/mmcblk0p10 ... by-name/reserved` | **Expected** | ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; Android never uses the eMMC |
@@ -94,7 +103,7 @@ list comes from boot 5's logs.
 | `FAT-fs (sda6): Volume was not properly unmounted` | **Expected** after a power-off | The kernel's own dirty flag; `fsck_msdos -p -f` repairs the volume before it's mounted. Shouldn't appear after a shutdown from the power menu: check on boot 5 |
 | `avc: denied ... tcontext=u:object_r:unlabeled:s0` (QEMU) | Open: feature #12 | Files on our rebuilt partitions without SELinux labels |
 | `prng_seeder: HWRNG not available within timeout, parking thread` (boot 5 photo) | Open (low) | The Duet has no `/dev/hwrng`: the krane DT has no RNG node, the firmware apparently doesn't offer SMCCC TRNG (to confirm in the logs), and the cr50 TPM (SPI, `google,cr50`) has no driver (`TCG_TPM` off). Processes still get entropy from the kernel (`getrandom`). Fix: `TCG_TIS_SPI_CR50` + `HW_RANDOM_TPM` (GetRandom only; ChromeOS's TPM data untouched) |
-| `init: Unable to set property 'ro.hardware.egl'/'vulkan'/'gralloc' ... already set` (boot 5 photo, QEMU too) | **Expected** | `vendor/build.prop` (vendor.sh step 1) sets them before any `.rc` runs; `init.ranchu.rc` then tries again from the command line. That's how `ro.hardware.egl=angle` beat the command line until boot 6, which drops it from `build.prop`: boot 6's `kernel.txt` should still have the `vulkan` and `gralloc` lines but not the `egl` one |
+| `init: Unable to set property 'ro.hardware.egl'/'vulkan'/'gralloc' ... already set` (boot 5 photo, QEMU too) | **Expected**; only `gralloc` since the boot 9 image (EGL and Vulkan come from the command line) | `vendor/build.prop` (vendor.sh step 1) sets them before any `.rc` runs; `init.ranchu.rc` then tries again from the command line. That's how `ro.hardware.egl=angle` beat the command line until boot 6, which drops it from `build.prop`: boot 6's `kernel.txt` should still have the `vulkan` and `gralloc` lines but not the `egl` one |
 | `init.ranchu.rc` `setprop ... doesn't exist while expanding '${ro.boot.qemu.*}'`, `low_ram`, `checkjni`, `angle_feature_overrides` | **Expected** | Emulator-only command-line properties the Duet doesn't pass |
 | A ~100 s pause in the console after `keystore2 ... -67` on a first boot (boot 5 photo: 22 s → 120 s) | **Expected**, first boot only | The console shows only warnings by then; the time goes to compiling the boot image and apps (odrefresh, dexopt; ~18 min under QEMU) |
 | `BpfLoader-rs: Error when loading .../timeInState.bpf` and `.../dmabufIter.bpf: No such process` (boot 5, QEMU too) | Open (low) | Two optional BPF programs: per-app CPU time (battery stats) and dma-buf accounting. The kernel lacks what they attach to; check which config they need |
@@ -102,66 +111,65 @@ list comes from boot 5's logs.
 | `healthd: Failed to lookup glob /sys/devices/platform/*gcdd/system_dev_stat: -3` (boot 5, QEMU too) | **Expected** | Googlebook's health HAL looks for a sysfs path on its own hardware |
 | `logd: FrameworkListener: read() failed (Connection reset by peer)` (boot 5, QEMU too) | **Expected** | A log client hung up; harmless |
 
-## Next boot (8): online without crashes, Dec 6
+## Next boot (9): Chrome, brightness, Bluetooth, Dec 6
 
-**Primary goal: Googlebook stays up online** (#25). Boot 7 finished setup, but ~3 min after Wi-Fi connected,
-SystemUI crash-looped: Google's servers switched on the back gesture's on-device model, whose TensorFlow Lite
-library was built for Dell's newer CPU. This image carries the same TFLite version built for any arm64 CPU.
-- **Success:** online for 10+ minutes with no flicker, black screen or restarts; the back swipe works from either
-  edge; then the Google account and the Play Store.
-- **Failure:** the screen flickers or goes black again once online. The logs will say why (they survive now).
+Boot 8 stayed up online for ~8 hours: the back swipe, Google sign-in and the Play Store work (#25 fixed). It left
+three things broken: web pages in Chrome (#28), the brightness slider (#10) and Bluetooth (#5), which the user
+needs for their keyboard.
 
-**Second goal: Google sign-in and the Play Store** (#6), which the crash loop blocked on boot 7.
+**Goals:**
+1. **Chrome shows web pages** (#28). Success: a page loads and stays steady, scrolling works; failure: the
+   flicker again.
+2. **Brightness changes** (#10). Success: the slider dims and brightens, no black flash.
+3. **Bluetooth switches on and pairs the keyboard** (#5). Success: Bluetooth stays on and the keyboard types in
+   Googlebook. Partial: it switches on but finds nothing, or pairing fails (the logs say how far it got). Failure:
+   it switches itself off again.
+4. **Setup without a fingerprint step** (#27; boot 8 used the image before that fix).
 
-**What the image changes from boot 7's** (Dec 6 16:31, "boot8b", `.img` sha256 `adc0d0c9…4632b1c7d1`, `.zst` `824bf9dc…4b90ef8a`, archived as `build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst`):
-1. **SystemUI's TensorFlow Lite:** mica's 2.11.0 (ARMv8.2) replaced in `SystemUITitan.apk` by Maven Central's
-   2.11.0 (plain ARMv8.0); the APK is re-aligned and re-signed with the platform key (`graft.sh`).
-2. **MultiDisplayProvider removed:** the emulator's extra-display app, which flooded logcat (`graft.sh`).
-3. **Logs:** the `/metadata` backup copy and the read-back probes are gone (ext4 kept everything on boot 7);
-   `duet-logs.sh` no longer collects them.
-4. **Only the Duet's hardware** (#27): the emulator's simulated fingerprint reader, cameras, UWB, Thread, context
-   hub and vibrator are gone, and missing hardware is withdrawn in `gbos-duet-hardware.xml` (`vendor.sh` step 3b).
-   Setup no longer offers fingerprint (the user, boot 7).
+**What the image changes from boot 8's** (Dec 6 17:41, "boot9", `.img` sha256 `68b64fda…83392309`, `.zst`
+`7d0d84e7…87440d4e`, archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`):
+1. **No Vulkan on the Duet** (#28): `ro.hardware.vulkan` no longer in `vendor/build.prop`; the Duet's command line
+   names no driver (QEMU's still names SwiftShader for ANGLE); the four Vulkan features withdrawn.
+2. **Backlight** (#10): `brightness` and `bl_power` owned by `system:graphics`, 0664 (`gbos.rc`, early-boot).
+3. **Bluetooth** (#5): `8250.nr_uarts=4` on the command line; `hci_uart` (with `bluetooth`, `btqca`, `rfkill`)
+   loaded at early-boot; `/dev/rfkill` 0660 `bluetooth`; `bluetooth.le.disable_apcf_extended_features=1`;
+   `bt_vhci_forwarder` removed.
+4. **Only the Duet's hardware** (#27, from 8b): no fingerprint, cameras, UWB, Thread, context hub, vibrator.
+5. **Logs:** `info.txt` records the Vulkan driver, the 8250 ports, the Bluetooth controllers and whether the device
+   tree has an address, and the backlight files' owner. `duet-logs.sh` records, from ChromeOS, whether its device
+   tree or VPD carries the Bluetooth address (presence and key names only).
 
-Unchanged: the kernel and its command line, the GPU (Mesa), Wi-Fi, setup without a network.
+Unchanged: the kernel binary, Mesa, Wi-Fi, setup, TensorFlow Lite.
 
-**Tested in QEMU:** a cold boot of this image (`GUEST=usb`, TCG `cortex-a72`, ARMv8.0) reached the desktop. The library in
-the shipped `SystemUITitan.apk`, loaded from inside the installed APK through a class loader made for the APK (as
-SystemUI loads it), runs SystemUI's back-gesture model on that CPU: same scores as the Maven copy, where mica's
-library dies with "Illegal instruction". No SIGILL; no MultiDisplayProvider and no multidisplay errors; the logger
-writes `boot-00001` without probes or a `/metadata` copy and stops cleanly at shutdown; `duet-logs.sh`, run as
-root with the snapshot attached through `qemu-nbd`, collects it. One SystemUI restart: an ANR (KeyguardService took
-71 s to start at load 35, first boot under emulation), not TFLite: the flag is unset under QEMU, so SystemUI never
-loads it there. The back swipe itself can't be tried under QEMU (no touchscreen, no server flags): that's the Duet's
-test.
-**Boot 8b** (vendor only; warm boot): Android's feature list is exactly the Duet's (no fingerprint, camera, UWB,
-Thread, context hub; sensors: accelerometer, gyroscope, light), 0 cameras, no vibrator, no fingerprint service.
+**Tested in QEMU** (warm boot, `GUEST=usb`, the Duet's command line): SurfaceFlinger still on ANGLE/SwiftShader
+there; no Vulkan feature; "Serial: 8250/16550 driver, 4 ports"; `hci_uart`, `btqca`, `bluetooth`, `rfkill`
+loaded; `/dev/rfkill` `bluetooth:bluetooth` 0660; switching Bluetooth on, the HAL opens rfkill and waits for
+`hci0` (QEMU has no controller) instead of aborting; no `bt_vhci_forwarder`; no crashes. Chrome's crash doesn't
+happen under QEMU (Chrome uses the system's ANGLE there), so Chrome and the backlight are the Duet's tests.
+Seen once while testing: a `find /` over adb walked `/proc` and oopsed the kernel in `proc_map_files_readdir`
+(QEMU, root shell); nothing on the device does that, noted in `notes/FINDINGS.md`.
 
 **Tests:**
-1. **Setup:** skip Wi-Fi again (online, setup still asks for an update it can't install, #26). It shouldn't offer
-   a fingerprint any more.
-2. **Online:** connect Wi-Fi from quick settings and keep using it for 10+ minutes (Settings, Files, Chrome).
-   Does the screen stay steady?
-3. **Back swipe:** in Settings, open a sub-page, then swipe in from the left edge, and again from the right edge:
-   does it go back?
-4. **Google:** Settings › Passwords & accounts (or Accounts) › Add account › Google; does the Play Store open?
-   **Never install a system update.** Ignore a "finish setting up" notification; if adding the account leads to an
-   update screen, back out and note its words.
-5. **A web page** in Chrome; **brightness** slider; **Bluetooth** on (a crash is expected, it gets logged).
+1. **Setup:** skip Wi-Fi. Does it offer a fingerprint?
+2. **Chrome:** connect Wi-Fi, open a few web pages; scroll. Steady?
+3. **Brightness:** move the slider from low to high. Does the screen dim and brighten, without a black flash?
+4. **Bluetooth:** switch it on in quick settings. Does it stay on? Then Settings › Connected devices › Pair new
+   device, and pair the keyboard (put it in pairing mode). Does it type?
+5. Keep using it online for a while (as on boot 8).
 
 **Checklist:**
 1. In ChromeOS's console (VT2, as `chronos`), stick on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be 824bf9dcb3dd3ba4b92f7b973ad39db83ec2662759c0ba8aa0ecfff14b90ef8a
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot9.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be 7d0d84e795052bd17cccfeab201e6398480e819645835932291b980f87440d4e
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
    lsblk -f /dev/sda                        # six partitions; sda6 is ext4 GBOS-LOGS
    ```
 2. Reboot, developer screen › **Boot from external disk**.
-3. Setup and the tests.
+3. Setup and the tests. Writing the stick wipes boot 8's setup and account: set them up again.
 4. Power menu › **Restart**, then Ctrl+D into ChromeOS and sign in.
 5. In VT2:
    ```
@@ -170,7 +178,7 @@ Thread, context hub; sensors: accelerometer, gyroscope, light), 0 cameras, no vi
    ```
 
 **Recovery:** anything stuck for more than about 10 minutes: hold power for 10 s, start ChromeOS, do step 5 anyway.
-ChromeOS on the eMMC is never touched. Boot 7's image is no fallback (it crash-loops once online).
+ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, without these three fixes).
 
 **After this:** a stick update that keeps your data (no more redoing setup), newer Googlebook builds (the update
-plan in `handoff.md`), then speaker and microphone, Bluetooth, and the hardware report.
+plan in `handoff.md`), then speaker and microphone, sensors, and the hardware report.
