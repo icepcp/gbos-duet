@@ -220,7 +220,7 @@ up() { cut -d' ' -f1 /proc/uptime; }
 probe() { # $1 directory, $2 its name, $3 when
   [ -d "$1" ] || return
   s="probe $3, $(date -u +%H:%M:%S) UTC, uptime $(up) s, $$-$RANDOM"
-  echo "$s" > $1/probe.txt; sync; echo 3 > /proc/sys/vm/drop_caches
+  echo "$s" > $1/probe.txt; sync; echo 1 > /proc/sys/vm/drop_caches   # page cache only: quick (init allows 3 s at shutdown)
   r=$(cat $1/probe.txt 2>&1)
   if [ "$r" = "$s" ]; then r=ok; else r="LOST: read back \"$(echo "$r" | head -c 80)\""; fi
   K 3 "probe $2 ($3): $r"; echo "$(date -u +%T) up $(up) s, $3: $r" >> $1/probes.txt; sync
@@ -282,7 +282,8 @@ probe $D GBOS-LOGS start; probe $X metadata start
 # The kernel log's copy on /metadata: the whole ring buffer (log_buf_len=2M on the Duet's command line), capped.
 snap() { [ -d $X ] && dmesg 2>/dev/null | tail -c 1500000 > $X/kernel.txt; }
 # Shutdown: init stops services with SIGTERM before it unmounts. Save, flush, and check one last time.
-bye() { step "stopping at $(up) s (shutdown or reboot)"; snap; probe $D GBOS-LOGS shutdown; probe $X metadata shutdown; exit 0; }
+# init SIGKILLs a service still running 3 s after the SIGTERM (QEMU: the old order, snapshot first, got cut off).
+bye() { step "stopping at $(up) s (shutdown or reboot)"; probe $D GBOS-LOGS shutdown; probe $X metadata shutdown; snap; exit 0; }
 trap bye TERM
 # Flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up anyway (logcat is
 # capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.

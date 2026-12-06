@@ -34,6 +34,7 @@ Status words:
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
+| 7 | planned | Dec 6 12:27 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `9d3393ae…58d67c4e`, `.zst` `e8419790…7b70510e` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | | |
 
 ## Features, ranked
 
@@ -97,72 +98,68 @@ list comes from boot 5's logs.
 | `healthd: Failed to lookup glob /sys/devices/platform/*gcdd/system_dev_stat: -3` (boot 5, QEMU too) | **Expected** | Googlebook's health HAL looks for a sysfs path on its own hardware |
 | `logd: FrameworkListener: read() failed (Connection reset by peer)` (boot 5, QEMU too) | **Expected** | A log client hung up; harmless |
 
-## Next boot (6): logs that survive, GPU only, Wi-Fi diagnosis, Dec 6
+## Next boot (7): finishing setup, logs on ext4, Dec 6
 
-**Primary goal: the logs reach the stick.** Boot 5 proved the GPU but saved no logs, so its Wi-Fi failure can't be
-read. This image's logger reports each step on the screen and restarts itself if it dies.
-- **Success:** `GBOS-LOGS` has a `boot-00001_*` folder with `kernel.txt`, `logcat.txt`, `net.txt`, and an
-  `info.txt` whose last lines name the Mali (`GLES: ... Mali-G72 ... Panfrost ...`). The UI is as smooth as boot 5.
-- **Useful partial result:** a folder from a restarted logger (its `info.txt` says "logger start 2"): its
-  `kernel.txt` then says how the first one died.
-- **Failure:** no folder again. Then the console lines starting with `gbos-logsave:` (a photo) and the Duet's
-  crash memory (`duet-logs.sh` after a Restart) say where it stopped.
+**Primary goal: setup finishes.** Boot 6 connected to Wi-Fi, then setup required an update that can't be installed
+here (#26). This image lets setup skip the network step, and with it Google's checkin and the update check.
+- **Success:** setup reaches the desktop with Wi-Fi skipped; afterwards Wi-Fi connects, a Google account can be
+  added in Settings, and the Play Store opens.
+- **Failure:** no Skip at the network step, or setup stops later. Then the screen's exact words, and the logs.
 
-**What the image changes from boot 5's** (Dec 6 08:33):
-1. **GPU only:** Mesa is the Duet's renderer, chosen by the kernel command line. The CPU fallback, its watchdog,
-   `gbos.cfg`, `gpu-failed` and `gpu.txt` are gone (the user: once the new feature works, remove the old one).
-2. **The logger:** each step goes to the kernel log at a level the screen shows, so expect three lines around
-   6–10 s: `gbos-logsave: mounted ...`, `boot 1 ...`, `logging to ...`. It retries making the folder, and init
-   starts it again later in the boot if it died.
-3. **Wi-Fi, WPA3:** the supplicant now allows WPA3's newer password method (`sae_pwe=2`, hash-to-element as well
-   as hunting-and-pecking) and management frame protection (`pmf=1`), as ChromeOS, AOSP's reference configs and
-   the kukui port do. The user's network is WPA3 on both bands.
-4. **Wi-Fi diagnosis:** verbose Wi-Fi logging (framework and supplicant, into logcat), `net.txt` (Wi-Fi state and
-   addresses) and `wifi-dumpsys.txt` (Android's whole Wi-Fi state), both rewritten every minute.
-5. **No adb over the network** on the Duet (it was an open root shell to anyone on the same Wi-Fi).
+**Second goal: the logs survive** (#24). `GBOS-LOGS` is ext4 now, the newest boot is copied to `/metadata`, and the
+logger checks that the stick returns what it wrote.
+- **Success:** a `boot-00001_*` folder with `kernel.txt`, `logcat.txt` and a `probes.txt` full of "ok".
+- **Useful:** only the `/metadata` copy survives (the stick's region, not the filesystem); or the probes say "ok"
+  while the files are gone in ChromeOS (the stick loses data at the reboot).
 
-Unchanged: the kernel (its command line now says `hardwareegl=mesa`), Wi-Fi drivers, touch and the rest.
+**What the image changes from boot 6's** (Dec 6 12:27, `.img` sha256 `9d3393ae…58d67c4e`, `.zst` `e8419790…7b70510e`,
+archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`):
+1. **Setup without a network:** mica's `ro.setupwizard.require_network=any` removed from product (`graft.sh`).
+2. **Logs:** `GBOS-LOGS` ext4 (uid 1000 root folder, so the Files app can zip in place); a copy on `/metadata`
+   (`gbos-logs/`: steps, probes, info, the last 1.5 MB of the kernel log, logcat warnings and errors up to 1 MB);
+   probes after mounting, at boot completed, every 10 min and at shutdown (`gbos-logsave: probe ...: ok` on the
+   console). `duet-logs.sh` reads ext4 and collects the `/metadata` copy, plus a raw copy of `GBOS-LOGS` if it has
+   no boot folder.
+3. **Wi-Fi bring-up logging removed** (verbose Wi-Fi, `net.txt`, `wifi-dumpsys.txt`): Wi-Fi works.
 
-**Tests (by touch, once the setup screen is up):**
-1. **Smoothness:** as smooth as boot 5?
-2. **Wi-Fi, home network** (WPA3, both bands): try to connect and note the exact message. If it doesn't
-   connect, open the network's settings › Privacy › **Use device MAC**, and try again.
-3. **Wi-Fi, phone hotspot** (WPA2, 2.4 GHz if the phone offers it): does it connect?
-4. **Brightness:** does the quick-settings slider dim the screen?
-5. **The hub:** does the USB keyboard type (e.g. the Wi-Fi password)? Does a monitor on its HDMI port show
-   anything?
-6. **Bluetooth:** switch it on (a crash is expected; it gets logged).
-7. **Optional:** a photo of the console if `gbos-logsave:` lines show up.
+Unchanged: the kernel and its command line, the GPU (Mesa), the Wi-Fi settings.
+
+**Tested in QEMU** (`GUEST=usb`, cold then warm): the property is gone; `GBOS-LOGS` mounts as ext4; all probes
+"ok"; after a clean shutdown, both partitions read from the overlay hold the logs up to the shutdown; boot 2 makes
+`boot-00002` and keeps boot 1's steps in `gbos-logs.prev`; the `GBOS-LOGS` shutdown probe completes within init's
+3 s. Setup's network step itself can't be checked there (QEMU's Ethernet is always connected, and setup is too
+slow under TCG).
+
+**Tests (once setup is up):**
+1. **Setup:** at the Wi-Fi step choose **Skip** (or "Set up offline"); does setup reach the desktop?
+2. **After setup:** Wi-Fi from quick settings; Settings › Passwords & accounts (or Accounts) › Add account ›
+   Google; does the Play Store open?
+3. **A web page** (Chrome, or Settings › About › Legal information): does the screen flicker (#25)?
+4. **Brightness**, the **USB keyboard**, **HDMI** on the hub, **Bluetooth** on (a crash is expected).
 
 **Checklist:**
-1. On the Duet, in ChromeOS's console (VT2, as `chronos`), stick and USB keyboard on the hub:
+1. In ChromeOS's console (VT2, as `chronos`), stick and USB keyboard on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot6b.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be 2d5f23254d75790fe0f127c5470ae1fecf252df1705ddb9639ed3388cdf6d817
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot7.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be e84197903eb9a2f47bd6343fe7ff12d1105a68ece1e415cef9a037087b70510e
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
-   sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
+   sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
-   lsblk /dev/sda                           # six partitions, sda1 to sda6
+   lsblk -f /dev/sda                        # six partitions; sda6 is ext4 GBOS-LOGS
    ```
-   A full write again: it gives a fresh data partition, so nothing from boot 5 (its GPU setting) carries over.
 2. Reboot, developer screen › **Boot from external disk**.
-3. Do the tests.
-4. Power menu › **Restart** (the restart keeps the kernel log in the Duet's memory), then Ctrl+D into ChromeOS and
-   sign in (the log script saves into Downloads).
+3. Setup and the tests.
+4. Power menu › **Restart**, then Ctrl+D into ChromeOS and sign in.
 5. In VT2:
    ```
    curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/duet-logs.sh | sudo bash
-   scp -r /media/removable/GBOS-LOGS/boot-* ~/Downloads/gbos-logs-*.tar.gz <you>@<build-host>:gbos-duet/build/duet-logs/
+   scp ~/Downloads/gbos-logs-*.tar.gz <you>@<build-host>:gbos-duet/build/duet-logs/
    ```
-   If the script says it saved somewhere other than `~/Downloads`, use that path for the `.tar.gz`. Then tell me in
-   the session, with your answers to the tests.
+   The archive now holds the stick's newest two boot folders and the `/metadata` copy.
 
-**Recovery:**
-- **The console stays up, or the screen black, for more than about 10 minutes:** hold power for 10 s, start
-  ChromeOS, do step 5 anyway (the crash memory is the evidence). To get a working system back, write boot 5's image
-  again: `build/out/archive/gbos-duet-usb-20261206-boot5.img.zst`, sha256 `d460ef36…f675b92f`.
-- ChromeOS on the eMMC is never touched.
+**Recovery:** anything stuck for more than about 10 minutes: hold power for 10 s, start ChromeOS, do step 5 anyway.
+ChromeOS on the eMMC is never touched. (Boot 6's image can't finish setup online, so it's no fallback.)
 
-**After this (boot 7):** Wi-Fi from these logs; then the hardware report, speaker and microphone, the Bluetooth
-modules and `/dev/rfkill`, and small block updates instead of full writes.
+**After this:** the web page flicker (#25) from logcat; then the hardware report, speaker and microphone, the
+Bluetooth modules and `/dev/rfkill`, and small block updates instead of full writes.

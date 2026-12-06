@@ -140,8 +140,10 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   this one kept Android's writes. It goes once GBOS-LOGS is shown to keep its logs.
 - `next-boot.txt` next to the folders holds the next boot's number.
 - **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen
-  (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`). If it dies, init starts it again later in the
-  boot, in a new folder whose `info.txt` says so. Boot 5 (Dec 6) lost its logs this way, before these changes.
+  (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`, then `probe GBOS-LOGS (...): ok` and `probe
+  metadata (...): ok` after mounting, at boot completed, every 10 minutes and at shutdown). If it dies, init starts
+  it again later in the boot, in a new folder whose `info.txt` says so. Boots 5 and 6 (Dec 6) lost their logs on
+  the old FAT32 partition even though the logger ran: the probes are there to catch that.
 - **What can be missing:** the logs are written to the stick every 15 seconds, so after a hang or a power-off the
   last few seconds may be missing. A boot that dies before Android starts (a kernel panic) leaves no folder:
   the log script below reads that from memory instead.

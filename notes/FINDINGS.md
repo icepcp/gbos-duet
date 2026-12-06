@@ -785,3 +785,18 @@ The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB 
   unknown in this version).
 - `sed -i` on the staged `build.prop` dropped its SELinux label (the host has no SELinux) and its timestamp:
   `graft.sh` sets both back (`system_file`, mica's mtime; mode 0600 as in mica).
+
+### Boot 7's logger under QEMU (`GUEST=usb`, 2026-12-06)
+
+- **Cold boot** (12:00, image of 11:58): `GBOS-LOGS` mounted as ext4 at 18.6 s, `boot-00001` at 21 s; probes "ok"
+  at start (35 s), every 10 min, and at boot completed (1,388 s) on both partitions; the `/metadata` copy came to
+  1.25 MB (kernel log 314 KB, logcat warnings 4 × 256 KB). After `qemu_stop.sh`, both partitions copied out of the
+  overlay held everything up to the shutdown (kernel log to 1,462 s; "stopping at 1463.52 s" in `steps.txt`).
+- **Shutdown:** init SIGKILLs a service still running 3 s after its SIGTERM ("service 'gbos-logsave' is still
+  running 3000ms after stopped"). With the kernel-log snapshot first and `drop_caches=3`, no shutdown probe
+  finished; with the probes first and `drop_caches=1` (page cache only, all the probe needs), the `GBOS-LOGS` probe
+  finished at 2.6 s under TCG. The `/metadata` one still didn't, under TCG; the Duet is several times faster.
+- **Warm boot** (12:28, image of 12:27): `boot-00002`, `next-boot.txt` 3, boot 1's steps and probes kept in
+  `/metadata/gbos-logs.prev`.
+- `getprop ro.setupwizard.require_network` is empty. Setup's network step itself isn't testable here: QEMU's
+  Ethernet is always up, and setup barely runs under TCG.
