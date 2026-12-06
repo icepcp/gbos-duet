@@ -384,7 +384,11 @@ product is 1.9 GB, system 1.0 GB.
    the last boot's, so COMPAT.md updates take minutes.
 7. **Archive every hardware-tested image**, so a known-good fallback always exists.
 
-**The Duet's boot time** (measure on boot 5 first):
+**The Duet's boot time** (measure on boot 5 first). **Low priority:** the user said on Dec 6 that the Duet's boot
+time isn't an issue; what they wait on is QEMU tests (see loop item 5). A real Googlebook ships its boot image and
+system\_server code precompiled (mica's `system_a.img` has `framework/arm64/boot*.oat`), so precompiling for
+ARMv8.0 would match real devices; it's shelved unless warm QEMU boots fall short (`scripts/qemu_harvest_art.sh`
+pulls the material from a first boot).
 1. Boot 5's `boot_progress` events, `ro.boottime.*` and kernel timestamps give where the time goes.
 2. EROFS: less I/O from the stick, which is the slowest part of a live USB.
 3. Ship the first boot pre-done: run it under QEMU, then put the resulting userdata and metadata pair in the

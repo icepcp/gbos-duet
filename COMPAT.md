@@ -47,21 +47,21 @@ Status words:
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
 | 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed) | The kukui port's IIO sensors sub-HAL |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
-| 10 | **Boot time** | **Unmeasured** | Unknown on the Duet; the first boot also compiles apps | Measure from `GBOS-LOGS` (`boot_progress` events and kernel timestamps), then cut |
-| 11 | **Brightness** | **Untested** | PWM backlight built in; drm\_hwcomposer drives it | Brightness slider |
-| 12 | **Power button: sleep screen, power menu** | Keys **Work** (boot 4); actions **Untested** | | Short press and long press |
-| 13 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
-| 14 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
-| 15 | **Wi-Fi** | **Works** (boot 4) | Connected in setup on a first boot | Watch for the first-boot SDIO timeout the kukui port saw |
-| 16 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | Pen untested (#21) |
-| 17 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
-| 18 | **USB-C devices** (hub, Ethernet, storage) | The stick **Works**; the rest **Untested** | | Plug in what you have |
-| 19 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | Needs a USB-C to HDMI adapter |
-| 20 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
-| 21 | **USI pen** | **Untested** | Same Goodix device as touch | If you have a USI pen |
-| 22 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
-| 23 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
-| 24 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL | After the eMMC install |
+| 10 | **Brightness** | **Untested** | PWM backlight built in; drm\_hwcomposer drives it | Brightness slider |
+| 11 | **Power button: sleep screen, power menu** | Keys **Work** (boot 4); actions **Untested** | | Short press and long press |
+| 12 | **SELinux** | **Broken** (permissive) | Permissive; our services run as `su`; QEMU shows `unlabeled` on parts of `/system` | Real policy for our services, then relabel, then enforcing |
+| 13 | **CPU power and heat** | **Missing** in part | cpufreq and thermal built in; no SVS, no power or thermal HAL | SVS patches (kukui), Cuttlefish/AOSP thermal and power HALs |
+| 14 | **Wi-Fi** | **Works** (boot 4) | Connected in setup on a first boot | Watch for the first-boot SDIO timeout the kukui port saw |
+| 15 | **Touchscreen** | **Works** (boot 4) | Correct orientation (IDC files) | Pen untested (#20) |
+| 16 | **Display** | **Works** (boot 4) | Setup wizard on the panel | Check whether patch 0002 (DRM master takeover) was used: dmesg "takes DRM master over"; drop it if it never is |
+| 17 | **USB-C devices** (hub, Ethernet, storage) | The stick **Works**; the rest **Untested** | | Plug in what you have |
+| 18 | **External display over USB-C** | **Untested** | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most | Needs a USB-C to HDMI adapter |
+| 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
+| 20 | **USI pen** | **Untested** | Same Goodix device as touch | If you have a USI pen |
+| 21 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
+| 22 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
+| 23 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL | After the eMMC install |
+| 24 | **The Duet's boot time** | **Low priority** (user, Dec 6) | The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 
@@ -78,12 +78,12 @@ list comes from boot 5's logs.
 | `ueventd: Failed to symlink /dev/block/mmcblk0p10 ... by-name/reserved` | **Expected** | ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; Android never uses the eMMC |
 | `Checkpoint: No magic`, `vdc ... restoreCheckpoint ... No magic`, `vdc call failed with error code: 25` | **Expected** | userdata has `checkpoint=block`; no update is pending, so there's nothing to roll back |
 | `keystore2 generateKey returned service specific error: -67` | **Expected** | KeyMint `ROLLBACK_RESISTANCE_UNAVAILABLE`: vold asks for rollback resistance first, then retries without. Software KeyMint, as on any device without a secure element (the Duet's cr50 runs ChromeOS-only firmware) |
-| `vold: Error getting bootctrl v1.0 module` | Open: feature #24 | No boot-control HAL |
+| `vold: Error getting bootctrl v1.0 module` | Open: feature #23 | No boot-control HAL |
 | `Unable to set property 'ro.boottime.init.fsck.data'`, `Could not load single persistent property file`, `logd: Cannot read /data/misc/logd/event-log-tags` | **Expected**, first boot only | userdata freshly formatted. Check they're gone on a second boot |
-| `selinux: setxattr failed: /cache: Read-only file system` | Open (low): feature #13 | `restorecon` on a read-only root directory |
+| `selinux: setxattr failed: /cache: Read-only file system` | Open (low): feature #12 | `restorecon` on a read-only root directory |
 | `cutils-trace: Error opening trace file: Permission denied` | Open (low) | A process tries to trace before init opens tracefs to it; who it is isn't known yet |
 | `FAT-fs (sda6): Volume was not properly unmounted` | **Expected** after a power-off | The kernel's own dirty flag; `fsck_msdos -p -f` repairs the volume before it's mounted. Shouldn't appear after a shutdown from the power menu: check on boot 5 |
-| `avc: denied ... tcontext=u:object_r:unlabeled:s0` (QEMU) | Open: feature #13 | Files on our rebuilt partitions without SELinux labels |
+| `avc: denied ... tcontext=u:object_r:unlabeled:s0` (QEMU) | Open: feature #12 | Files on our rebuilt partitions without SELinux labels |
 
 ## Next boot (5): proposed Dec 6, not built yet
 
