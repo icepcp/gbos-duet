@@ -158,4 +158,9 @@ root to anyone on the same Wi-Fi**, as on boot 4; keys come with boot 6.
 - ChromeOS on the eMMC is never touched. The Dec 6 06:48 image (logs, no GPU) is archived on the build host.
 
 **After this (boot 6):** the hardware report (`hwcheck.txt`), speaker and microphone self-tests, the Bluetooth
-modules and `/dev/rfkill`, adb with keys, ideally as the first small block update.
+modules and `/dev/rfkill`, adb with keys, ideally as the first small block update. GPU follow-ups:
+- the watchdog reads SurfaceFlinger's renderer line from a `logcat` stream into tmpfs (or `dumpsys SurfaceFlinger`)
+  instead of `logcat -d` every 2 s, which can miss a line once the ring buffer rotates;
+- `gpu.txt` gets a `dumpsys gpu` / `dumpsys SurfaceFlinger` snapshot a minute after boot completes. The success
+  check only covers SurfaceFlinger: whether apps load Mesa too (with `ro.hardware.egl=angle` still set) is
+  what that snapshot shows.
