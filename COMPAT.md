@@ -36,7 +36,7 @@ Status words:
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
 | 7 | Dec 6 14:26 | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | **Setup finished** (Wi-Fi skipped). The logs survived (ext4; every probe "ok"). Wi-Fi connected after setup; HDMI works. ~3 min after going online, SystemUI crash-looped (SIGILL in its TFLite library, #25) until the screen stayed black; Restart from the power menu | `build/duet-logs/boot7` |
 | 8 | Dec 6 16:12 | Dec 6 15:27 ("boot8"; the 16:31 "boot8b", which adds the hardware list, was announced but not used): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup: `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`) | **Stable online, ~8 h** ("relatively stable now and no issues", the user): SystemUI loaded the ARMv8.0 model library and kept running. Back swipe works; Google sign-in and the Play Store work. Chrome: pages and the tab strip flicker and never show (#28). Brightness slider: a black flash, no change (#10). Bluetooth: crashes when switched on (#5); the user's Bluetooth keyboard works in ChromeOS only | `build/duet-logs/boot8/gbos-logs-20261207-004710` (whole session) |
-| 9 | planned | Dec 6 17:41 ("boot9"): no Vulkan on the Duet (Chrome on the Mali), backlight writable, Bluetooth driver (UART, modules, rfkill), the hardware list (8b), no `bt_vhci_forwarder`: `.img` sha256 `68b64fda…83392309`, `.zst` `7d0d84e7…87440d4e` (archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`) | | |
+| 9 | planned | Dec 6 18:00 ("boot9"): no Vulkan on the Duet (Chrome on the Mali), backlight writable, Bluetooth driver (UART, modules, rfkill), the hardware list (8b), no `bt_vhci_forwarder`: `.img` sha256 `4a0ca56e…5ec69ab3`, `.zst` `932af28b…83195e6e` (archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`) | | |
 
 ## Features, ranked
 
@@ -122,12 +122,13 @@ needs for their keyboard.
    flicker again.
 2. **Brightness changes** (#10). Success: the slider dims and brightens, no black flash.
 3. **Bluetooth switches on and pairs the keyboard** (#5). Success: Bluetooth stays on and the keyboard types in
-   Googlebook. Partial: it switches on but finds nothing, or pairing fails (the logs say how far it got). Failure:
-   it switches itself off again.
+   Googlebook. Partial: it switches on but finds nothing, or pairing fails (the logs say how far it got). If it
+   switches itself off again, the likely cause is the address (an unconfigured controller the HAL can't see,
+   FINDINGS): a known risk with a small fix, not a regression.
 4. **Setup without a fingerprint step** (#27; boot 8 used the image before that fix).
 
-**What the image changes from boot 8's** (Dec 6 17:41, "boot9", `.img` sha256 `68b64fda…83392309`, `.zst`
-`7d0d84e7…87440d4e`, archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`):
+**What the image changes from boot 8's** (Dec 6 18:00, "boot9", `.img` sha256 `4a0ca56e…5ec69ab3`, `.zst`
+`932af28b…83195e6e`, archived as `build/out/archive/gbos-duet-usb-20261206-boot9.img.zst`):
 1. **No Vulkan on the Duet** (#28): `ro.hardware.vulkan` no longer in `vendor/build.prop`; the Duet's command line
    names no driver (QEMU's still names SwiftShader for ANGLE); the four Vulkan features withdrawn.
 2. **Backlight** (#10): `brightness` and `bl_power` owned by `system:graphics`, 0664 (`gbos.rc`, early-boot).
@@ -147,7 +148,9 @@ loaded; `/dev/rfkill` `bluetooth:bluetooth` 0660; switching Bluetooth on, the HA
 `hci0` (QEMU has no controller) instead of aborting; no `bt_vhci_forwarder`; no crashes. Chrome's crash doesn't
 happen under QEMU (Chrome uses the system's ANGLE there), so Chrome and the backlight are the Duet's tests.
 Seen once while testing: a `find /` over adb walked `/proc` and oopsed the kernel in `proc_map_files_readdir`
-(QEMU, root shell); nothing on the device does that, noted in `notes/FINDINGS.md`.
+(QEMU, root shell); nothing on the device does that, noted in `notes/FINDINGS.md`. The first build's address probes
+looked under `/proc/device-tree`, a symlink `find` doesn't follow, so they always said "absent"; they now search
+`/sys/firmware/devicetree/base` (QEMU: finds properties there, none through the link).
 
 **Tests:**
 1. **Setup:** skip Wi-Fi. Does it offer a fingerprint?
@@ -162,7 +165,7 @@ Seen once while testing: a `find /` over adb walked `/proc` and oopsed the kerne
    ```
    cd ~/Downloads
    scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot9.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be 7d0d84e795052bd17cccfeab201e6398480e819645835932291b980f87440d4e
+   sha256sum gbos-duet-usb.img.zst          # must be 932af28bd4be3f7a43905961dd20877c42c2dd335ac6bb15fe07693e83195e6e
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress

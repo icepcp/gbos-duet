@@ -998,3 +998,5 @@ network time arrives; it's one boot.
 - **A kernel oops from a test command (QEMU):** `find /` in a root adb shell crashed our kernel in
   `proc_map_files_readdir` → `down_read_killable` (null `mmap_lock`, a process exiting during the walk), and QEMU
   rebooted. Not seen on the Duet; nothing there walks `/proc/*/map_files`. Test scripts must not run `find /`.
+- **`find /proc/device-tree` finds nothing:** it's a symlink to `/sys/firmware/devicetree/base`, and `find` doesn't
+  follow a symlink given as the start (no `-H`/`-L`). Device-tree probes use the real path.
