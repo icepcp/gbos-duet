@@ -32,7 +32,7 @@ Status words:
 | 2 | Dec 5 | same, written correctly | Kernel loaded, black screen, rebooted | none |
 | 3 | Dec 6 00:56 | Dec 5 (MTK\_IRQ off) | Kernel without interrupts; the stick never appeared; panic | `build/duet-logs/20261206-010955` (pstore) |
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, Wi-Fi, volume and power keys work | Photo of the screen only |
-| 5 | planned | Dec 6, logs + GPU (see "Next boot") | | `GBOS-LOGS` |
+| 5 | planned | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | | `GBOS-LOGS` |
 
 ## Features, ranked
 
@@ -132,7 +132,7 @@ root to anyone on the same Wi-Fi**, as on boot 4; keys come with boot 6.
    ```
    cd ~/Downloads
    scp <you>@<build-host>:gbos-duet/build/out/gbos-duet-usb.img.zst .
-   sha256sum gbos-duet-usb.img.zst          # must match: (given with the build)
+   sha256sum gbos-duet-usb.img.zst          # must be d460ef36e2147b2dbb85b78c8b5083ef2112bc385d0f8f9b5256e97bf675b92f
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress

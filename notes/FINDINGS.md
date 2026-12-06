@@ -642,3 +642,20 @@ find an OpenGL ES implementation". Nothing clears the property. So the read-only
 
 **GLES version:** `ro.opengles.version` came from `androidboot.opengles.version=196610` (3.2), but ANGLE on
 SwiftShader reports ES 3.1 and Panfrost on the G72 does 3.1. `cmdline-duet.txt` now says `196609`.
+
+**QEMU tests of the GPU selection** (image of 08:33; warm `GUEST=usb` boots, so `target=duet`):
+- **Default (`auto`):** `gpu.txt`: "no render node driven by panfrost (card0 card0-Virtual-1 renderD128 version):
+  CPU rendering", decided at 37 s (zygote started at 59 s). `persist.graphics.egl` empty, ANGLE, no restart;
+  `ro.opengles.version=196609`. `boot_completed` at 362 s.
+- **Forced (`androidboot.gbos.gpu=on`):** set at 36.8 s. Mesa loaded in SurfaceFlinger (no `load_driver` or
+  symbol errors) and then, with no Mali to render on, SurfaceFlinger aborted in
+  `SkiaGLRenderEngine::chooseEglConfig`: "no suitable EGLConfig found, giving up". After the second restart the
+  watchdog fell back (87.6 s: "SurfaceFlinger restarted 2 times"), wrote `gpu-failed`, cleared the property and
+  restarted the framework (91.5 s). `boot_completed` at 421 s, on ANGLE. So the fallback costs about a minute on
+  TCG.
+- **First version's bug, caught here:** see "select" above (the load_persist_props_action timing).
+- **What QEMU can't show:** whether Mesa finds the Panfrost render node next to mediatek-drm's `card0`, whether
+  minigbm's dumb buffers import into Panfrost, and how fast it is. Boot 5 on the Duet answers those.
+- Image: `gbos-duet-usb.img` sha256 `df328615f6ce776d33385f3a631058d6a29ebeb2bf7023634b45b04e5cda6338`, `.zst`
+  `d460ef36e2147b2dbb85b78c8b5083ef2112bc385d0f8f9b5256e97bf675b92f` (2.36 GB), archived in `build/out/archive/`.
+  Two builds from the same inputs gave the same image.
