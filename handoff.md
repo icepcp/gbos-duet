@@ -314,6 +314,21 @@ The per-device plan for all Duet hardware (kernel status, which HAL to use, evid
 
 QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the main work is Duet hardware.
 
+**Updates (the user asked, Dec 6: "is it possible to make updates work, as there are many good updates"):**
+- Google's own OTAs can't apply here: they are A/B payloads for Dell's mica (kernel, vendor, firmware partitions
+  for its hardware), checked against mica's exact partitions, and the stick has no A/B slots or boot control.
+- **App updates** come through the Play Store once signed in: `graft.sh` re-signs only APKs with the device makers'
+  build keys (platform, testkey, shared, media), so Google-signed apps keep their signatures. Platform-signed
+  Googlebook parts (SystemUI, Settings, launcher) only change with an OS update.
+- **OS updates, our way:** rebuild from Google's newer images: the emulator's desktop system image
+  (`sys-img/android-desktop`, our system/vendor base) and a newer Googlebook recovery image (mica, or another
+  model such as HP quartz, already newer: 16560795 vs mica's 16471258). Deliver them **without wiping the stick's
+  data**: rewrite only KERN-A and super, keep metadata and userdata (the fixed layout was made for this; same
+  signing keys, so the data stays valid). Then a newer mica fingerprint may also end setup's required-update loop
+  online. Steps: (1) a data-keeping stick update from ChromeOS's VT2 (also saves the user from redoing setup on
+  every test image); (2) find how to discover newer recovery images; (3) later, KERN-A/KERN-B with depthcharge's
+  own try/success flags, for updates from inside Googlebook with a fallback.
+
 **QEMU follow-ups:**
 
 - [x] Verify the VPD fix, and fix the second blocker (super-partition-utils).
