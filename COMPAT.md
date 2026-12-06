@@ -84,6 +84,14 @@ list comes from boot 5's logs.
 | `cutils-trace: Error opening trace file: Permission denied` | Open (low) | A process tries to trace before init opens tracefs to it; who it is isn't known yet |
 | `FAT-fs (sda6): Volume was not properly unmounted` | **Expected** after a power-off | The kernel's own dirty flag; `fsck_msdos -p -f` repairs the volume before it's mounted. Shouldn't appear after a shutdown from the power menu: check on boot 5 |
 | `avc: denied ... tcontext=u:object_r:unlabeled:s0` (QEMU) | Open: feature #12 | Files on our rebuilt partitions without SELinux labels |
+| `prng_seeder: HWRNG not available within timeout, parking thread` (boot 5 photo) | Open (low) | The Duet has no `/dev/hwrng`: the krane DT has no RNG node, the firmware doesn't offer SMCCC TRNG, and the cr50 TPM (SPI, `google,cr50`) has no driver (`TCG_TPM` off). Processes still get entropy from the kernel (`getrandom`). Fix: `TCG_TIS_SPI_CR50` + `HW_RANDOM_TPM` (GetRandom only; ChromeOS's TPM data untouched) |
+| `init: Unable to set property 'ro.hardware.egl'/'vulkan'/'gralloc' ... already set` (boot 5 photo, QEMU too) | **Expected** | init already set them from the `androidboot.*` command line; `init.ranchu.rc` tries again with the same values |
+| `init.ranchu.rc` `setprop ... doesn't exist while expanding '${ro.boot.qemu.*}'`, `low_ram`, `checkjni`, `angle_feature_overrides` | **Expected** | Emulator-only command-line properties the Duet doesn't pass |
+| A ~100 s pause in the console after `keystore2 ... -67` on a first boot (boot 5 photo: 22 s → 120 s) | **Expected**, first boot only | The console shows only warnings by then; the time goes to compiling the boot image and apps (odrefresh, dexopt; ~18 min under QEMU) |
+| `BpfLoader-rs: Error when loading .../timeInState.bpf` and `.../dmabufIter.bpf: No such process` (boot 5, QEMU too) | Open (low) | Two optional BPF programs: per-app CPU time (battery stats) and dma-buf accounting. The kernel lacks what they attach to; check which config they need |
+| `init: cannot setexeccon('u:r:vendor_sys_qti_display:s0')` (boot 5, QEMU too) | Open (low) | A Qualcomm display helper from mica's partitions; no such domain in our policy, and no Qualcomm display. Remove it in `graft.sh` |
+| `healthd: Failed to lookup glob /sys/devices/platform/*gcdd/system_dev_stat: -3` (boot 5, QEMU too) | **Expected** | Googlebook's health HAL looks for a sysfs path on its own hardware |
+| `logd: FrameworkListener: read() failed (Connection reset by peer)` (boot 5, QEMU too) | **Expected** | A log client hung up; harmless |
 
 ## Next boot (5): GPU and logs, Dec 6
 
