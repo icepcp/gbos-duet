@@ -1,0 +1,94 @@
+#!/bin/bash
+# sources.sh [deps|fetch|unpack|mount|all]: get the three source images and mount them read-only where the
+# build scripts expect them. Idempotent: every step skips work whose output already exists, so after a host
+# reboot `scripts/sources.sh mount` (or `all`) just re-creates the loop mounts.
+#   deps    apt packages for the whole pipeline incl. kernel build + ChromeOS signing (Ubuntu 22.04, arm64 host)
+#   fetch   download into dl/ and verify the pinned checksums (~10.7 GB of zips, plus the Duet Wi-Fi firmware)
+#   unpack  mica.raw, super partitions, emulator ramdisk.cpio, Cuttlefish vendor + Vulkan/runtime APEX payloads
+#   mount   /mnt/gb/*, /mnt/emu/*, /mnt/emu/rt, /mnt/cf/{vendor,vk}
+set -euo pipefail
+ROOT=$HOME/gbos-duet; D=$ROOT/dl; E=$D/emu/arm64-v8a; L=$ROOT/scripts/lpunpack.py
+CF_BUILD=16373615; CF_TARGET=aosp_cf_arm64_only_phone-userdebug; CF_ZIP=aosp_cf_arm64_only_phone-img-$CF_BUILD.zip
+
+deps() {
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm qemu-utils android-sdk-libsparse-utils \
+    adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip e2fsprogs \
+    build-essential clang lld llvm bc flex bison libssl-dev libelf-dev u-boot-tools device-tree-compiler \
+    vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev   # + rustc/bindgen: scripts/kernel.sh toolchain
+  [ -s ~/.android/adbkey.pub ] || { mkdir -p ~/.android; adb start-server; adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; }
+}
+
+get() { # get <url> <out> <sha-tool> <sum>
+  if [ -s "$2" ] && echo "$4  $2" | $3 -c --quiet; then echo "ok $2"; return; fi
+  curl -fL --retry 3 -o "$2" "$1"; echo "$4  $2" | $3 -c
+}
+fetch() {
+  mkdir -p $D/emu $D/cf
+  get https://dl.google.com/device/recovery/mica-user/16471258/recovery.zip $D/recovery.zip sha256sum \
+      cb68dd6dbd73e568cfeecca0cbd4ceb23338640814dc3ee52aba5507e5a645d7
+  get https://dl.google.com/android/repository/sys-img/android-desktop/arm64-v8a-37.1_r01.zip $D/emu/emu.zip sha1sum \
+      146d3b4bc576d87316f83c4cfc1bd1a402610b89
+  # ci.android.com's artifact page embeds a short-lived signed storage.googleapis.com link (its /raw/ path 404s)
+  local u=; [ -s $D/cf/$CF_ZIP ] || u=$(curl -fsSL "https://ci.android.com/builds/submitted/$CF_BUILD/$CF_TARGET/latest/$CF_ZIP" |
+      grep -oE "https://storage.googleapis.com/[^\"]+$CF_ZIP[^\"]*" | head -1 | sed 's/\\u0026/\&/g; s/&amp;/\&/g')
+  get "${u:-unused}" $D/cf/$CF_ZIP sha256sum 051caf8072ba9fb417e05999de2984752e44e13ce70b6c49c669f0a73db85c18
+  # Duet Wi-Fi (QCA6174 SDIO) firmware + board data (has the Duet's "variant=LE_Krane"), from linux-firmware
+  local LF=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/ath10k/QCA6174/hw3.0
+  local LFC=f567178d07c4873df35be4c7ae6bf2f3d289e860 W=$D/fw/ath10k/QCA6174/hw3.0; mkdir -p $W
+  get "$LF/firmware-sdio-6.bin?id=$LFC" $W/firmware-sdio-6.bin sha256sum b5fc019e98de2035ae00feb7c7db332c6c417cb763a8007c774cedb2e515eb06
+  get "$LF/board-2.bin?id=$LFC" $W/board-2.bin sha256sum 66e83dde1c9af535df1fcd17c72971a96a263357300e921b358d35a353227d60
+  # Duet Bluetooth (QCA6174 on UART): rampatch + NVM. The krane DTS asks btqca for "nvm_00440302_i2s.bin", a name
+  # linux-firmware doesn't have; its i2s variant is nvm_00440302_i2s_eu.bin (vendor.sh installs it under the DTS's
+  # name). The kukui LineageOS port ships the same file (same sha256).
+  local Q=$D/fw/qca; mkdir -p $Q
+  get "${LF%/ath10k/*}/qca/rampatch_00440302.bin?id=$LFC" $Q/rampatch_00440302.bin sha256sum \
+      7ac5eabe5775b8e031c2fd8c74476c8fd56a87d974d4d038aa32b58f542030b1
+  get "${LF%/ath10k/*}/qca/nvm_00440302_i2s_eu.bin?id=$LFC" $Q/nvm_00440302_i2s_eu.bin sha256sum \
+      5f2e8de99f74029834440d8a481c0806bb845e2eadbd5cec04433bf4ee29b1ec
+}
+
+unpack() {
+  cd $D
+  [ -s mica.raw ] || unzip -p recovery.zip android-desktop_signed_recovery_image.bin > mica.raw
+  # mica super = GPT partition 3 (sector 344064 in this build); only the four partitions the build reads
+  local s; s=$(sgdisk -i 3 mica.raw | awk '/First sector/{print $3}')
+  [ -s super/vendor_a.img ] || python3 -I $L mica.raw $((s*512)) super system_a system_ext_a product_a vendor_a
+  [ -s $E/system.img ] || unzip -q -o emu/emu.zip -d emu
+  # emulator: system.img is a GPT disk whose partition 2 is super; vendor.img is a separate GPT disk (partition 1)
+  s=$(sgdisk -i 2 $E/system.img | awk '/First sector/{print $3}')
+  [ -s $E/super/system.img ] || python3 -I $L $E/system.img $((s*512)) $E/super
+  if [ ! -s $E/super/vendor.img ]; then
+    local a b; a=$(sgdisk -i 1 $E/vendor.img | awk '/First sector/{print $3}'); b=$(sgdisk -i 1 $E/vendor.img | awk '/Last sector/{print $3}')
+    dd if=$E/vendor.img of=$E/super/vendor.img bs=512 skip=$a count=$((b-a+1)) status=none
+  fi
+  [ -s $E/ramdisk.cpio ] || lz4 -dc $E/ramdisk.img > $E/ramdisk.cpio
+  if [ ! -s cf/vendor_a.img ]; then
+    (cd cf && unzip -q -o $CF_ZIP super.img && simg2img super.img super.raw && rm super.img)
+    python3 -I $L cf/super.raw 0 cf vendor_a >/dev/null && rm cf/super.raw
+  fi
+}
+
+mnt() { # mnt <image> <dir> [extra opts]: read-only loop mount unless already mounted
+  sudo mkdir -p "$2"; mountpoint -q "$2" || sudo mount -o loop,ro${3:+,$3} "$1" "$2"
+}
+apex_payload() { # apex_payload <apex file> <outdir>: unzip an APEX's apex_payload.img (needs a mounted source)
+  [ -s "$2/apex_payload.img" ] || { mkdir -p "$2"; unzip -o -q "$1" apex_payload.img -d "$2"; }
+}
+mounts() {
+  sudo modprobe erofs || true
+  for p in system_a system_ext_a product_a vendor_a; do mnt $D/super/$p.img /mnt/gb/$p; done        # EROFS
+  for p in system system_ext product vendor; do mnt $E/super/$p.img /mnt/emu/$p noload; done     # ext4
+  mnt $D/cf/vendor_a.img /mnt/cf/vendor                                                            # EROFS
+  apex_payload /mnt/cf/vendor/apex/com.google.cf.vulkan.apex $D/cf/vk_apex
+  mnt $D/cf/vk_apex/apex_payload.img /mnt/cf/vk noload
+  apex_payload /mnt/emu/system/system/apex/com.android.runtime.apex $D/emu/rt_apex
+  mnt $D/emu/rt_apex/apex_payload.img /mnt/emu/rt noload
+  mount | awk '$3 ~ /^\/mnt\/(gb|emu|cf)\//{print $3, $5}'
+}
+
+case "${1:-all}" in
+  deps) deps;; fetch) fetch;; unpack) unpack;; mount) mounts;;
+  all) deps; fetch; unpack; mounts;;
+  *) sed -n '2,8p' "$0"; exit 1;;
+esac

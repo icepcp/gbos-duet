@@ -1,0 +1,34 @@
+# Enabled krane DTB nodes (sku176 and sku0) that scripts/dtcheck.py reports as having no driver in our build, each
+# reviewed. build_usb.sh fails on any node not listed here: decide whether it needs a driver (most SoC blocks on the
+# boot path do: the missing MTK_IRQ was the first boot failure), then fix duet.config or add it here with a reason.
+# Format: <node path>  <reason>
+
+# no driver needed: CPU nodes are read by the arch code, connectors by their parent
+/cpus/cpu@0                                    CPU
+/cpus/cpu@1                                    CPU
+/cpus/cpu@2                                    CPU
+/cpus/cpu@3                                    CPU
+/cpus/cpu@100                                  CPU
+/cpus/cpu@101                                  CPU
+/cpus/cpu@102                                  CPU
+/cpus/cpu@103                                  CPU
+/soc/spi@11012000/cros-ec@0/typec/connector@0  read by cros-ec-typec
+/soc/mmc@11240000/qca-wifi@1                   SDIO card, matched by SDIO ID; the node only carries the calibration variant
+# later phases (notes/HARDWARE.md)
+/soc/scp@10500000                              SCP coprocessor: hardware video (phase 3)
+/soc/scp@10500000/cros-ec-rpmsg                EC on the SCP: hardware video (phase 3)
+/soc/svs@1100bc00                              voltage scaling MTK_SVS (phase 2)
+/soc/dma-controller0@14001000                  MDP3 image processor (phase 3, with video)
+/soc/mdp3-rsz0@14003000                        MDP3 (phase 3)
+/soc/mdp3-rsz1@14004000                        MDP3 (phase 3)
+/soc/dma-controller@14005000                   MDP3 (phase 3)
+/soc/mdp3-wdma@14006000                        MDP3 (phase 3)
+/soc/mdp3-ccorr@1401c000                       MDP3 (phase 3)
+/soc/video-codec@16020000                      video decoder (phase 3)
+/soc/jpeg-encoder@17030000                     JPEG encoder (phase 3, cameras)
+# not wanted
+/soc/i2c@11008000/eeprom@50                    camera module EEPROM (no cameras yet)
+/soc/i2c@11009000/eeprom@58                    camera module EEPROM (no cameras yet)
+/soc/spi@1100a000/tpm@0                        cr50 TPM: ChromeOS-only firmware, keys stay in software
+/soc/spi@11010000/flash@0                      the firmware's SPI flash: no reason to give Android access
+/soc/pwm@11006000                              general PWM, unused on krane (backlight uses the display PWM)

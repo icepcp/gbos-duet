@@ -1,0 +1,29 @@
+power: supply: sbs-battery: report ENODATA when Krane's EC tunnel refuses RunTimeToEmpty
+
+On Krane the battery sits behind the ChromeOS EC's I2C tunnel, which answers RunTimeToEmpty (0x11) with
+-EIO. power_supply_uevent() gives up on any error but -ENODATA/-ENODEV, so the battery's uevents are
+empty and every change event is dropped: the health HAL only sees battery changes on its poll timer.
+
+From the kukui LineageOS port (github.com/alpha-liu-01/android_device_google_kukui,
+bringup/kernel/sbs-battery-time-to-empty-enodata.patch, found on krane with 6.18), unchanged: 6.12.97 has
+the same code at the same place.
+
+diff --git a/drivers/power/supply/sbs-battery.c b/drivers/power/supply/sbs-battery.c
+index f80edceaf..d7b566a3e 100644
+--- a/drivers/power/supply/sbs-battery.c
++++ b/drivers/power/supply/sbs-battery.c
+@@ -985,6 +985,14 @@ static int sbs_get_property(struct power_supply *psy,
+ 			break;
+ 
+ 		ret = sbs_get_battery_property(client, ret, psp, val);
++		/*
++		 * The ChromeOS EC I2C tunnel on Krane refuses RunTimeToEmpty
++		 * (0x11) with -EIO. An error other than -ENODATA makes the
++		 * power supply core drop the whole uevent, so battery changes
++		 * never reach userspace. Report no data for it instead.
++		 */
++		if (ret == -EIO && psp == POWER_SUPPLY_PROP_TIME_TO_EMPTY_NOW)
++			return -ENODATA;
+ 		break;
+ 
+ 	case POWER_SUPPLY_PROP_MODEL_NAME:
