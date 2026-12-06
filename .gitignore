@@ -18,3 +18,8 @@
 *.ppm
 *.png
 __pycache__/
+
+# Kernel source (ACK, fetched by scripts/kernel.sh) and its build output
+/kernel/ack/
+/kernel/out/
+/kernel/build.log

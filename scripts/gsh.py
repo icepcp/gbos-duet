@@ -5,7 +5,9 @@ cmd = sys.argv[1]; to = float(sys.argv[2]) if len(sys.argv) > 2 else 60
 m = 'MK%d' % random.randint(10**6, 10**7)
 s = socket.socket(socket.AF_UNIX); s.connect(os.path.expanduser('~/gbos-duet/build/out/serial.sock'))
 q = cmd.replace("'", "'\\''")
-s.sendall(("\nsu 0 sh -c '%s' > /data/local/tmp/o.txt 2>&1; echo %s_$((7*6)); cat /data/local/tmp/o.txt; echo %s_END\n" % (q, m, m)).encode())
+# output goes through a file on /dev (tmpfs, there from first-stage init on, unlike /data) so it can't interleave
+# with the console echoing the command line
+s.sendall(("\nsu 0 sh -c '(%s) > /dev/gsh.o 2>&1'; echo %s_$((7*6)); su 0 cat /dev/gsh.o; echo %s_END\n" % (q, m, m)).encode())
 buf = b''; end = time.time() + to; s.settimeout(1)
 while time.time() < end and ('\n' + m + '_END').encode() not in buf.replace(b'\r', b''):
     try: buf += s.recv(65536)

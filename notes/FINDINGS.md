@@ -74,3 +74,361 @@ Plus ART: override dalvik.vm.isa.arm64.variant to cortex-a53 and recompile boot 
 - Resume: kill VM, boot again (MEM=8192, KEEP_* data), then check: getprop init.svc.vendor.google.desktop.vpd_executor.vpd-executor,
   newest /data/anr/* for waitForServiceNative callers, logcat "Since '...' could not be found".
   Fallback if more vendor-only desktop HALs block: patch DesktopServicesOverlay to drop those services, or stub the AIDL services.
+
+## Resume on a fresh box (2026-12-04)
+- New Azure ARM64 VM (4x Neoverse-N1, 31 GB, no KVM); dl/ and build/ rebuilt from scratch. All three download pins verified
+  (mica sha256 cb68dd6d…, emulator sha1 146d3b4b…, Cuttlefish sha256 051caf80…). Cuttlefish: the ci.android.com artifact
+  page embeds the signed storage.googleapis.com URL; scrape it from the page HTML (the /raw/ path 404s).
+- Emulator partitions are ext4 (mount -o ro,noload), mica's and Cuttlefish's are EROFS. The emulator vendor is a separate GPT
+  image (vendor.img, partition 1 at sector 2048), not inside system.img's super.
+- Script bugs found and fixed:
+  - hybrid.sh never re-signed framework-res.apk: root can't write a user-owned mktemp file in sticky /tmp
+    (fs.protected_regular=2) and the && chain hid it from set -e. So "android" kept mica's platform cert while every
+    platform app was re-signed with the AOSP test key. Now signed via a root-owned temp under build/ and verified.
+  - hybrid.sh copied mica's preinstalled-packages-strict-signature.xml (contradicting the gotcha); now skipped/removed.
+  - rebuild.sh assumed build/parts/ and parts/system_dlkm.img already existed; run_qemu.sh hardcoded -smp 8 (now nproc).
+- Rust dylibs: mica's and the emulator's export IDENTICAL dynamic symbol sets (libstd, libbinder_rs, libandroid_logger,
+  libbinder_rs_ndk_compat...): same toolchain, bytes differ only by -mcpu tuning, and mica's Rust code has no unguarded
+  LSE. So the earlier "toolchain-hash specific, keep a separate dylib dir" gotcha was wrong; the /vendor/lib64/gbos +
+  sh -c LD_LIBRARY_PATH wrapper is gone. Only dylibs the emulator lacks are added. New scripts/symcheck.py does a static
+  DT_NEEDED + symbol resolution check (bionic IFUNCs handled) before spending a boot cycle.
+- DesktopRepairModeService (decompiled desktop-services.jar with jadx) at boot phase 520, when not in repair mode:
+  readPostManufacturingConfig() -> waitForService(IVpdExecutor/default) -> getValue(RO_VPD,"post_manufacturing_config")
+  (exceptions caught), then removeRepairPartitionIfNotKept() -> RepairPartitionUtil.removePartition() ->
+  waitForService("com.google.android.desktop.ISuperPartitionUtils/default"): a SECOND blocker behind the VPD one.
+  That service is mica's system_ext lazy HAL super-partition-utils (Rust, ARMv8.0-clean; needs
+  libsuper_partition_utils_aidl_V1.dylib.so from mica system/lib64). graft.sh now adds it.
+- Other blocking waitForService calls in desktop-services are on demand only (ARC/Chrome data importers,
+  AppTunerMonitor gated by ro.desktop.app_tuner.supported, which mica doesn't set). The rest use waitForDeclaredService
+  (returns null when the HAL isn't in VINTF). plat_service_contexts has a "*" catch-all, so undeclared names can register
+  in permissive mode.
+
+## KEY RESULT: Googlebook boots to the desktop on ARMv8.0 (2026-12-04)
+- Boot 1 (MEM=8192, fresh data): odrefresh compiled everything in seconds (exit 80), system_server reached phase 520 at
+  ~20 min and blocked on IVpdExecutor: init refused ctl.interface_start with "Could not get process context". The grafted
+  binary keeps mica's label vpd_executor_exec, which the emulator policy lacks; init errors even in permissive mode.
+  (The Nov 2 rc had seclabel su for this reason; the stock mica rc doesn't.) Started both HALs by hand from adb as root:
+  system_server passed 520 -> 550 -> 600 -> 1000, sys.boot_completed=1 at ~23 min. Googlebook SetupWizardDesktop on screen.
+- VPD getValue fails on QEMU (no VPD), caught; then super-partition-utils ran
+  `lpmodify remove /dev/block/by-name/super super_partition_utils_repair` (success, a no-op) and both lazy HALs exited when idle.
+- Skipping setup (device_provisioned, user_setup_complete for user 10, setup wizards disabled) brings up the desktop:
+  NexusLauncherActivity (u10) + SystemUITitan Taskbar/StatusBar/NotificationShade + wallpaper. The taskbar draws ~3-5 min
+  after the HOME intent under TCG (NexusLauncher inflating).
+- Zero SIGILL anywhere (dmesg + logcat). The only native crash was the ranchu fingerprint HAL (no emulator host, like the
+  sensors HAL), now removed in vendor.sh. Java: CellBroadcastReceiver fails to start its receiver (no modem), harmless.
+- Boot 2 attempt with hand-extracted KEEP images boot-looped (init fatal -> reboot 'bootloader' at ~25-38 s). Cause: my
+  dd used iflag=skip_bytes with a sector offset, so the "metadata/userdata" images were slices of super. Replaced by
+  scripts/save_data.sh (by GPT name, sector offsets, fsck check on metadata).
+- Boot 3 (MEM=4096 like the Duet, fresh data, all fixes scripted): init started both lazy HALs itself in u:r:su:s0 at
+  phase 520, they served one call each and exited 0; boot_completed at ~21 min from power-on; 0 tombstones; 0 lmkd kills.
+- RAM (guest view):
+  | State | MEM | MemTotal - MemAvailable | Total PSS | AnonPages | zram used |
+  | --- | --- | --- | --- | --- | --- |
+  | setup wizard | 8192 | 1.5 GB | 1737 MB / 106 procs | 855 MB | ~0 |
+  | desktop | 8192 | 1.6 GB | (dumpsys timed out) | 948 MB | ~0 |
+  | setup wizard | 4096 | 1.0 GB | 1245 MB / 86 procs | 511 MB | 5 MB |
+  | desktop | 4096 | 1.3 GB | (not measured) | 820 MB | 52 MB |
+  system_server is the biggest process (351-433 MB PSS). With 4 GB the kernel keeps less page cache and fewer cached apps
+  run, so 4 GB looks workable, though graphics buffers on the real GPU will add to it.
+- Under TCG, SurfaceFlinger with SwiftShader client composition burns 300%+ CPU whenever something animates; that makes
+  the guest very slow (dumpsys meminfo times out even at 240 s). It's an emulation artifact: the Duet composes on Mali.
+- 4 GB desktop: memory PSI some avg60 ~0.16%, 0 lmkd kills, 0 tombstones. NexusLauncher did ANR once
+  (TouchInteractionService, 96 s) with CPU PSI at 95% and memory PSI at 0: CPU starvation under TCG, not memory.
+- Warm boot (MEM=4096, KEEP pair from scripts/save_data.sh): BOOT_COMPLETED ~8 min after power-on (cold: ~21 min),
+  single kernel boot, both lazy HALs ran and stopped again. After a reboot Googlebook shows its own login screen
+  (com.google.android.desktop.identity.login/.LoginLauncherActivity: "User", "Use as guest", "Add user").
+
+## Live USB for the Duet: own kernel, drm_hwcomposer, depthcharge image (2026-12-04)
+- **Display composer.** Ranchu HWC3 refuses any DRM driver but virtio_gpu ("Ranchu HWComposer is only expected to be
+  used with virtio_gpu"), so it can't drive mediatek-drm. Cuttlefish's vendor ships drm_hwcomposer as a vendor APEX
+  (com.android.hardware.graphics.composer.drm_hwcomposer.apex, armv8-a/cortex-a53, LSE only behind the
+  outline-atomics guard, same label hal_graphics_composer_default_exec, composer3 v5 like ranchu's). vendor.sh drops it
+  into /vendor/apex and removes hwc3.rc.
+  - First try stalled before /data: the APEX has its own VINTF fragment, and keeping ranchu's hwc3.xml declared
+    IComposer/default twice, so servicemanager failed to parse the whole device manifest ("Cannot add manifest
+    fragment") and found no HAL at all (vold looped on keystore2). Removing hwc3.xml fixed it.
+  - It then rendered the Googlebook login screen on virtio-gpu ("Found Backend 'generic' for 'Virtual-1'").
+    `vendor.hwc.backend_override=client` keeps everything on one plane, as ranchu's client mode did.
+  - It reads the DRM "panel orientation" property. The krane DTS has `rotation = <270>` on its portrait-native panel,
+    so SurfaceFlinger should come up in landscape on the Duet without any orientation sysprop.
+- **minigbm on the Duet.** The emulator's libminigbm_gralloc.so has a "mediatek" (dumb buffer) backend.
+- **Kernel.** ACK android16-6.12 (the emulator kernel's branch: 6.12.69 there, 6.12.97 here) with gki_defconfig plus
+  kernel/duet.config, built natively with Ubuntu clang 14 (no LTO/BTF/kCFI). It's monolithic: MT8183 clocks, pinctrl,
+  PMIC, SCPSYS, mediatek-drm and DSI, the krane panels (boe,tv101wum-nl6 / auo,kd101n80-45na, one driver), cros-ec
+  (SPI), i2c-hid touch, the hammer keyboard, mtk-sd, xhci-mtk/mtu3, usb-storage/UAS, USB NICs, Panfrost (unused for
+  now), pstore/ramoops, fbcon and coreboot/VPD are all built in, plus virtio for QEMU. Image is 33 MB, 15.8 MB as lz4.
+  - GKI pieces that are vendor modules in the emulator had to be built in: the DMA-BUF system heap
+    (`system_heap.ko`), zram, virtio.
+  - cfg80211/mac80211/ath10k are modules (RFKILL is m in GKI), loaded from /vendor/lib/modules/gbos by gbos.rc after
+    /vendor/firmware is available. Firmware is linux-firmware QCA6174 hw3.0 firmware-sdio-6.bin + board-2.bin; the
+    upstream krane DTS already selects `variant=LE_Krane`, which board-2.bin has.
+  - gki_defconfig's CONFIG_CMDLINE_EXTEND appends `kvm-arm.mode=protected` and friends; set CONFIG_CMDLINE="" and
+    KVM off so the bootloader's command line is the whole command line.
+  - The ramdisk for our kernel must not list the emulator's modules: first-stage init treats a listed module that
+    fails to load as fatal. build_qemu_disk.sh now also writes initrd-gbos.img without them.
+- **Finding the disk.** The emulator's init has `androidboot.boot_part_uuid` (AOSP, added for ChromeOS hardware).
+  depthcharge replaces `%U` in the kernel command line with the kernel partition's GUID in lowercase, the kernel
+  puts PARTUUID in block uevents (6.12 has it), and init compares the two strings. Init then creates by-name links
+  only for that disk, so ChromeOS's eMMC partitions don't show up. Init only resolves the UUID on MMC, NVMe or SCSI
+  disks: a USB stick is SCSI. Under QEMU the image has to go on virtio-scsi, not virtio-blk, to test this.
+  Under QEMU: "Boot device a003e00.virtio_mmio/virtio0/host0/target0:0:0/0:0:0:0 found via partition UUID".
+- **depthcharge (firmware-kukui-12573.B source read):**
+  - The FIT config takes kernel, fdt, ramdisk and compatible. A ramdisk must be uncompressed.
+  - Kernel compression none/lz4/lzma. lz4 must be the frame format with independent blocks, because libpayload's
+    lz4_wrapper rejects dependent blocks; the kernel's own `Image.lz4` target uses the legacy format.
+  - The uncompressed size comes from the arm64 Image header, with no fixed cap.
+  - Configs are ranked against google,<board>[-revN][-skuN]. Without a compatible property in the config, it reads
+    the DTB root's.
+  - build_usb.sh writes an explicit .its with all of these spelled out.
+- **USB image** (scripts/build_usb.sh, 14 GiB for "16 GB" sticks, 2.2 GB as .zst):
+  - Partitions: KERN-A (ChromeOS kernel type, priority 15, successful), vbmeta, super, metadata, userdata.
+  - The kpart is signed with the vboot developer keys (`futility vbutil_kernel --verify` passes).
+- **USB networking.** Declaring android.hardware.ethernet makes EthernetService manage eth0 with DHCP (QEMU's slirp
+  lease came through: "10.0.2.15/24 ... dynamic eth0"), and adb over TCP kept working. On the Duet that's a USB-C
+  hub's NIC; gbos-net's static IP is now QEMU-only (androidboot.gbos.target=qemu).
+- **Live-USB safety.** gbos.rc holds a wakelock on the Duet so the system never suspends (resume could re-enumerate
+  the stick under the running system), and `usbcore.autosuspend=-1` is on the command line.
+- **Black screen on the first USB-image boot under QEMU: no ashmem.** boot_completed came at ~23 min and SystemUITitan's
+  status bar drew, but the setup wizard crash-looped with `RuntimeException: Failed to create shared Bitmap!`
+  (Icon.writeToParcel -> Bitmap.asShared). HWUI's `ashmem_create_region` failed with "Unable to stat ashmem device".
+  - libcutils only uses memfd if the kernel also answers ashmem ioctls on memfds; otherwise it needs /dev/ashmem.
+  - In ACK android16-6.12 ashmem is a Rust driver (drivers/staging/android/ashmem.rs, `depends on SHMEM && RUST`),
+    and so is WrapFD. Without a Rust toolchain olddefconfig silently dropped CONFIG_RUST, CONFIG_ASHMEM and
+    CONFIG_ANDROID_WRAPFD from gki_defconfig.
+  - Fix: kernel.sh installs rustc 1.82.0 (ACK's RUSTC_VERSION) + rust-src + bindgen-cli 0.69.5, and turns
+    MODVERSIONS off: RUST needs `!MODVERSIONS || GENDWARFKSYMS`, and GENDWARFKSYMS needs debug info.
+  - The config check now compares against gki_defconfig too, with a short allowlist of toolchain/debug-only extras.
+- **Result with the Rust kernel (ashmem built in): the live-USB image boots to the Googlebook setup wizard under
+  QEMU.**
+  - Setup: our 6.12.97 kernel, the Duet command line (no qemu flags), the disk on SCSI found through
+    boot_part_uuid, and a fresh userdata formatted on first boot.
+  - Boot: boot_completed at ~21.5 min (TCG, 4 vCPU, 4 GB), and the setup wizard ("Hola") on screen ~30 s later.
+  - Health: no am_crash, 0 tombstones, 0 SIGILL; both lazy HALs ran and stopped.
+  - Memory: MemAvailable 2.9 of 4.0 GB at the setup wizard.
+  - `GUEST=usb` now boots a qcow2 overlay so the image itself stays pristine. A test boot formats userdata and
+    stores a metadata key, and the earlier tests had written into the image.
+- **External display (USB-C DP alt mode) is possible on krane.** The board has an ITE IT6505 DP transmitter fed by
+  the SoC's DPI, but upstream's kukui.dtsi doesn't describe it. (Only its pin names are there: `IT6505_HPD_L`,
+  `DPI_D0`...) ChromeOS kernel commit 55500342cfdb adds it, and postmarketOS carries that patch (pmaports MR !6358,
+  merged Apr 2025: "tested on krane ... External display is working").
+  - It's our `kernel/patches/0001` plus `CONFIG_DRM_ITE_IT6505=y`. It must be built in: the DPI is a mediatek-drm
+    component, and the whole DRM device, internal panel included, waits for the DPI's bridge.
+  - The mt8183 DPI caps the pixel clock at 100 MHz (`mtk_dpi.c` mt8183_conf), so modes above 1080p30 are filtered
+    in the kernel. Most monitors end up at 720p60.
+  - Re-tested under QEMU (`GUEST=usb`) with the bridge built in:
+    - boot_completed at ~22 min, and the setup wizard renders;
+    - 0 am_crash, 0 tombstones;
+    - the image stays byte-identical to its `.zst`.
+
+    QEMU can't exercise the bridge itself: its virt machine has its own device tree. Both krane DTBs were checked
+    with dtc: `ite,it6505` is okay, and so is `dpi@14015000`.
+- **First hardware attempt (Dec 5): "no bootable system found" at Ctrl+U.** Before suspecting the hardware, the
+  built image was re-checked as the firmware reads it:
+  - the GPT is valid;
+  - KERN-A at LBA 2048 has type ChromeOS kernel, priority 15, successful 1;
+  - the kpart extracted from the image verifies (`futility vbutil_kernel --verify`, body verification succeeded);
+  - the devkeys keyblock flags (23 = `!DEV DEV !REC !MINIOS`) allow developer-mode boot.
+
+  Likely cause, not yet confirmed: the user said they wrote "the zst via dd", which leaves a zstd frame (`28 b5 2f fd`)
+  where the GPT should be.
+  `docs/duet-usb.md` now decompresses while writing, adds a partition-table check, and has a firmware-log recipe
+  for this failure (`/sys/firmware/log` from ChromeOS, booted with Ctrl+D in the same session).
+- **Second hardware attempt (Dec 5), stick rewritten with `zstd -dc | dd`:**
+  - depthcharge accepted the kernel: the screen went black instead of "no bootable system" (the first attempt's
+    write was the problem, as suspected);
+  - then the Duet rebooted to the developer screen by itself.
+
+  Logs requested: pstore from ChromeOS, `/var/spool/crash`, and the firmware event log. `docs/duet-usb.md` has the
+  collection steps. Logs go in `build/duet-logs/` (gitignored).
+- **ChromeOS on the user's Duet blocks `sudo` in the crosh shell.** The host name there is `krane-rev6`, i.e.
+  board revision 6. The error is "The 'no new privileges' flag is set, which prevents sudo from running as root":
+  recent ChromeOS starts crosh with no_new_privs. The developer-mode console (VT2, Ctrl+Alt+Forward, log in as
+  `chronos`) still allows `sudo`. `docs/duet-usb.md` now does every root step there, using
+  `/home/chronos/user/Downloads` (the `~/Downloads` of crosh).
+- **`scripts/duet-logs.sh`** (Dec 5): the pstore/crash/eventlog collection as one script, because typing it on the
+  Duet was error-prone.
+  - It runs as root in ChromeOS VT2 and is fetched from GitHub raw by `curl | sudo bash`.
+  - It writes to `MyFiles/Downloads` (or `Downloads`) with a pasteable `summary.txt`.
+  - Tested on the build host with fake pstore files (`PSTORE=`, `CRASH=`, `OUT_BASE=` overrides).
+  - pstore's root directory is 0750 (`fs/pstore/inode.c`) while its files are 0444, so root is needed only to list it.
+- **The emulator's `dlkm_loader` aborts under our kernel.** It's harmless, but noisy; there's a cleanup item in handoff.
+  It loads the emulator kernel's modules, which fail with "Exec format error"
+  (`.gnu.linkonce.this_module section size must match the kernel's built struct module size`). Then it
+  LOG(FATAL)s about 11 s into boot. It showed up in the test data for duet-logs.sh (the last QEMU serial log).
+- **Third hardware attempt (Dec 6, 00:56 Duet time): first real logs. Kernel up, then no interrupts, so no USB
+  disk, so panic.** The logs came from `duet-logs.sh`; the raw files are in `build/duet-logs/20261206-010955/`.
+  - The Duet: `google,krane-sku176`, ChromeOS 16868.37.0 (M158), firmware `Google_Krane.12573.351.0` (RO
+    `.67.0`), developer mode, `dev_boot_usb=1`.
+  - depthcharge loaded our FIT and picked the sku176 DTB ("Hardware name: MediaTek krane sku176 board").
+  - console-ramoops, in order:
+    - `Failed to map interrupt for /soc/timer@10017000` (-22) at t=0;
+    - `init: ... InitBootDevicesFromPartUuid(): boot partition not found after polling timeout` at 10.3 s;
+    - "Attempted to kill init", panic, reboot.
+
+    The event log shows the resulting boot loop: three boots 17–20 s apart.
+  - Cause: `CONFIG_MTK_IRQ` was off.
+    - mt8183.dtsi sets `interrupt-parent = <&sysirq>` at the root, and sysirq (`mediatek,mt6577-sysirq`, the
+      interrupt-polarity controller in front of the GIC) is that driver.
+    - Without it, no SoC device gets an interrupt (xHCI, MMC, the GPT timer...). So the USB stick never
+      enumerated, and first-stage init's 10 s poll for the `boot_part_uuid` disk ran out.
+  - Why it was off: `MTK_IRQ` is `default ARCH_MEDIATEK`. kernel.sh ran `make gki_defconfig` (no MediaTek), then
+    merged duet.config into that full `.config`, which already said `# CONFIG_MTK_IRQ is not set`, so the merge kept
+    it. kernel.sh now merges the fragments (`gki_defconfig` + `duet.config`) before olddefconfig. MTK_IRQ was the
+    only symbol that changed (full `.config` diff). duet.config now lists it explicitly.
+  - Why QEMU didn't catch it: the virt machine has no sysirq. Its devices hang off the GIC directly.
+  - pstore held only `console-ramoops-0`, and with `loglevel=4` that is just warnings. There was no
+    `dmesg-ramoops` and `/var/spool/crash` was empty. Most likely ChromeOS's crash reporter took the dmesg record
+    out at boot and, without crash-report consent, kept nothing. (The firmware log shows the ramoops region:
+    `RAMOOPS 0xffedb000 size 0x100000`.)
+  - Changes for the next attempt, so the console record carries the whole kernel boot:
+    - `loglevel=7`, lowered to 4 by `gbos.rc` at Android's early-init;
+    - no `console=ttyS0` (nobody reads the UART without SuzyQ, and 115200 baud would stall a full log);
+    - `duet-logs.sh` also saves the ramoops settings and crash_reporter's log lines.
+- **`scripts/dtcheck.py`: a build-time check that QEMU can't do** (Dec 5, written after the MTK_IRQ panic).
+  - It parses the krane DTB (sku176 and sku0) and lists every enabled node with a `compatible`. A node whose
+    compatible strings appear nowhere in the kernel Image or our `.ko` files has no driver in this build (a driver's
+    `of_device_id` table holds those strings).
+  - `build_usb.sh` runs it first and stops on any node not in `kernel/dtcheck-known.txt`. That file lists the
+    reviewed no-driver nodes, each with its reason: CPUs, the typec connector, data-only nodes, the parts that
+    need the SCP/codec work, the cr50 TPM, the EC's SPI flash, and so on.
+  - Its first run found two more gaps besides MTK_IRQ, both now in `duet.config`:
+    - `PWRSEQ_SIMPLE`: the Wi-Fi SDIO host (mmc1) waits for its `mmc-pwrseq-simple` node, the QCA6174's
+      reset/enable GPIOs. Without it, no Wi-Fi at all.
+    - `GENERIC_ADC_THERMAL`: the two board thermistors on AUXADC channels.
+  - After the fixes, all 26 nodes it reports are in the known list, for both SKUs.
+
+## Other Duet projects, and what we took from them (2026-12-05)
+
+Looked at how other ROMs for this tablet are put together, to reuse what they already found on the real hardware.
+
+### The kukui LineageOS port: github.com/alpha-liu-01/android_device_google_kukui
+- **What it is:** LineageOS 23.2 (Android 16, API 36) for the kukui family. Tested on Krane sku176 and sku0, and on
+  Kodama. Releases are zips of a whole-disk image (v7, Nov 14 2026, 1.1 GB) for the stick, booted with Ctrl+U,
+  plus an installer app that writes it to the eMMC. Apache-2.0. Active (27 stars, pushed Nov 14).
+- **How it's built:** a real AOSP device tree (`device/google/kukui`) on LineageOS's "mainline" common device.
+  Kernel: postmarketOS's 6.18.28 (`-mt81`) with ~20 patches in `bringup/kernel`, prebuilt and packed by scripts.
+  Patches to AOSP projects in `patches/`. Bring-up was done in phases (`docs/phase-0..4.md`, in Chinese), one boot
+  at a time from a logged USB boot, with a log kept on a partition of the stick. `docs/fixes.md` lists later
+  fixes; no item is called fixed before the user confirms it.
+- **Their stack:** Mesa 25.3 Panfrost (GLES 3.1 on the Mali-G72) and PanVK; minigbm "generic" on `card0`;
+  drm\_hwcomposer (AOSP); v4l2\_codec2 with H.264 decode/encode on the SCP; AOSP default AIDL audio with a
+  kukui mixer patch; their own IIO sensors sub-HAL (accelerometer + light); libcamera with its software ISP and
+  ported ISP/SENINF drivers (cameras work); Lineage's libperfmgr power HAL. SELinux permissive.
+  `TARGET_ARCH_VARIANT := armv8-a`, `TARGET_CPU_VARIANT := generic`: no ARMv8.1 instructions in their binaries.
+- **Working on Krane** (their README): keyboard cover, touch, USI pen, Wi-Fi, Bluetooth HID, both cameras, battery,
+  sensors, H.264 hardware decode. **Not working:** external display (their DT has no IT6505), hardware-backed keys.
+- **Their boot-time failures, in order** (`docs/phase-3.md`, 14 attempts before the desktop), checked against our
+  build:
+
+  | Their failure | Cause | Us |
+  | --- | --- | --- |
+  | `/dev/block/by-name/super` missing | `androidboot.boot_devices` must name the disk's platform path exactly (`soc/11201000.usb/11200000.usb`) | We use `androidboot.boot_part_uuid=%U` instead; worked in QEMU, untested on krane |
+  | Backlight on, no picture, `EGL_BAD_NATIVE_WINDOW` | minigbm opened Panfrost's render node, which has no dumb buffers | **Not us.** Checked our minigbm: its `mediatek` backend is the generic dumb one (same function table as `vkms`), there's no Panfrost backend, so it skips `renderD128` and allocates on mediatek-drm's `card0` |
+  | `netd` exits, zygote loop | `xt_bpf`, `xt_policy` missing | Built in (GKI) |
+  | `system_server` crash: `synchronizeKernelRCU failed -97` | `NET_KEY` (AF\_KEY) missing | Built in |
+  | ActivityManager abort: "Kernel configs could not be fetched" | `/proc/config.gz` missing | `IKCONFIG_PROC=y` |
+  | Rescue Party factory-reset prompt, reboot | userdebug only skips Rescue Party while a USB gadget is connected; krane's port is host-only | **Applies.** `vendor.sh` now sets `persist.sys.disable_rescue=true` |
+  | Apps: `EGL_NOT_INITIALIZED` | `/dev/dri/*` was 0660 | Ours come from the stock `ueventd.rc` (0666) |
+  | No touch or keys in Android | `evdev` was a module, not loaded | `INPUT_EVDEV=y` |
+  | "HWC did not hotplug", panel blinks | **DRM master**, see below | **Applies.** Kernel patch 0002 |
+
+- **DRM master on mediatek-drm (kernel patch 0002).** mediatek-drm has no render node, so minigbm opens the
+  primary node. The allocator service does that when it starts and becomes master implicitly (first opener).
+  drm\_hwcomposer opens `card0` only when SurfaceFlinger connects, finds it isn't master, and calls `SET_MASTER`.
+  Upstream refuses: EACCES (it runs as `system:graphics` without CAP\_SYS\_ADMIN, per its APEX rc) and EBUSY
+  (master taken). Our drm\_hwcomposer then stops with "DRM/KMS master access required" (string checked in the
+  APEX binary), and SurfaceFlinger aborts with "HWC did not hotplug". Our minigbm never drops master (no
+  `DROP_MASTER` ioctl in the binary). QEMU can't show any of this, because minigbm uses virtio-gpu's render node.
+  Their patch lets any `SET_MASTER` take over. `kernel/patches/0002-drm-graphics-group-takes-master.patch` is
+  narrower: only callers in Android's graphics group (AID 1003), and only on drivers without a `master_drop`
+  hook. It logs "<comm>[pid] takes DRM master over". minigbm's own ioctls (dumb create/map, PRIME, GEM close)
+  need neither master nor authentication in 6.12 (`drm_ioctl.c`), so the displaced allocator keeps working.
+- **Taken into our build (Dec 5):**
+  - **Touch orientation.** On their krane, with the display installed at 270 degrees, swipes came in 90 degrees
+    off until an IDC set `touch.orientation = ORIENTATION_270`. Our display path is the same (drm\_hwcomposer
+    reports the panel's `rotation = <270>` and SurfaceFlinger installs it), so `vendor.sh` writes
+    `Vendor_27c6_Product_0e30.idc` (sku176) and `..._0e31.idc` (sku0). The Goodix finger and pen nodes share the
+    id, so one file covers both. (Their `04F3:2ABE` Elan files are for Kodama: not taken.)
+  - **Keyboard cover top row.** The Hammer (`18d1:503c`) reports F1–F10. Their keylayout maps them to the keycaps:
+    back, forward, refresh, fullscreen, overview, brightness down/up, mute, volume down/up, an order they checked
+    on krane. `vendor.sh` builds `Vendor_18d1_Product_503c.kl` from Googlebook's `Generic.kl` with those ten
+    lines changed. Every label used exists in Googlebook's `libinput.so` (one unknown label voids the file).
+  - **Bluetooth firmware name.** The krane DTS (6.12 and mainline) sets `firmware-name = "nvm_00440302_i2s.bin"`.
+    linux-firmware has no such file, and `btqca` asks for exactly that name: its only fallback swaps the
+    extension for `.bin`, which here is the same name. The i2s file linux-firmware does ship is
+    `nvm_00440302_i2s_eu.bin`; their image ships the same bytes (sha256 `5f2e8de9…`, matched). `sources.sh` fetches
+    it and the rampatch (pinned like the Wi-Fi files), and `vendor.sh` installs it under the DTS's name. The BT
+    modules still aren't loaded: that's phase 1.
+  - **sbs-battery (kernel patch 0003, theirs unchanged).** Krane's EC I2C tunnel answers RunTimeToEmpty with
+    -EIO, and `power_supply_uevent()` then drops the whole battery uevent (6.12 has the same code). The health HAL
+    would only see battery changes on its poll timer.
+- **Noted for later, not taken now:**
+  - **Wi-Fi on a busy first boot:** while the first boot writes a fresh userdata, ath10k's firmware download over
+    SDIO times out, the driver never retries, and `wlan0` never appears. The next boot is fine. Their fix is a
+    script that unbinds and rebinds `ath10k_sdio` once the disk is quiet (`kukui-wifi-reprobe.sh`). Ours loads
+    ath10k at early-boot, during our first-boot writes too: if Wi-Fi is missing on the first boot only, this is
+    why. adb goes over USB Ethernet anyway.
+  - **Suspend on the stick:** deep suspend cuts USB power, so the system disk disappears (their
+    `mt8183-usb-suspend-power.patch` and the KukuiUsbSuspend switch). That confirms our no-suspend wakelock.
+    Their other suspend items: Panfrost refusing suspend (-EBUSY), ath10k WoWLAN timing out ("failed to start
+    wow: -110"), and frozen user space refusing suspend.
+  - **SVS (CPU/GPU voltage scaling, phase 2):** `mtk-svs` fails ("svs start fail") unless CCI devfreq and Panfrost
+    follow OPP changes: `mtk-cci-devfreq-opp-disable.patch` (by krecks) and
+    `panfrost-devfreq-opp-notifier.patch`. Both are needed when we turn on `MTK_SVS`.
+  - **Overlay planes (phase 2):** mediatek-drm on MT8183 rejects framebuffers narrower than 64 px. The status bar
+    in panel orientation is 42 px wide, so with overlays it falls back to GPU composition
+    (`mtk-drm-mt8183-min-fb-size.patch`). Irrelevant while we use the `client` backend.
+  - **Hardware video (phase 3):** v4l2\_codec2 with H.264 only (VP8/VP9 off), `mtk-vcodec-enc-data-offset.patch`,
+    `mtk-mdp3-mt8183-scp-abi.patch` (15 KB), SCP firmware `mediatek/mt8183/scp.img`.
+  - **Audio (phase 1):** Krane has no 3.5 mm jack; speaker and built-in mic only. Their routes follow alsa-ucm-conf's
+    `mt8183_mt6358_ts3a227_max98357`:
+    - speaker: `I2S3_CH1 DL1_CH1` = 1, `I2S3_CH2 DL1_CH2` = 1 (`ADDA_DL_CH1/2 DL1_CH1/2` = 0, `HPL/HPR Mux` = 0);
+    - built-in mic: `MTKAIF_DMIC` = 1, `Mic Type Mux` = 2, `UL3_CH1 ADDA_UL_CH1` = 1, `UL3_CH2 ADDA_UL_CH2` = 1.
+
+    The card shows up as `mt8183_mt6358...` in `/proc/asound/cards` and isn't always card 0 (a USB DAC can come
+    first). Our vendor has `tinymix`, so a boot-time route is possible before any HAL work.
+  - **`firmware-cells` DTS patch:** for 6.18 only (an OF-core change there broke the coreboot table). 6.12 is fine;
+    `GOOGLE_COREBOOT_TABLE`/`VPD` are built in.
+  - **SanDisk USB 3 sticks** hang their boot (issue #10): their initramfs lacked `uas`/`sd_mod`. Ours has
+    `USB_UAS`, `USB_STORAGE` and `BLK_DEV_SD` built in.
+- **Reusing their binaries.** Their vendor binaries are armv8-a builds for API 36 and are Apache-2.0 (Mesa: MIT,
+  libcamera: LGPL). Grafted into our vendor, they could fill the gaps that the emulator, Cuttlefish and mica
+  can't: Mesa Panfrost instead of building Mesa ourselves, the IIO sensors sub-HAL, v4l2\_codec2, and the
+  libcamera HAL. Unchecked: whether they link only against libraries our vendor has (or the LLNDK), and whether
+  API 36 vendor code is fine on our API 37 system (Treble says it should be). Getting them means downloading the
+  1.1 GB release and unpacking `super` from its disk image. Their sensor HAL source (`hal/sensors`) is in the repo
+  if building turns out simpler.
+
+### Others
+- **github.com/krecks/android_device_google_kukui:** a fork of the above; its author wrote the CCI devfreq/SVS fix.
+- **github.com/Tinnci/mt8183-isp50-port:** the MT8183 ISP 5.0 + SENINF camera drivers ported to Linux 6.18+, with
+  libcamera's software ISP. The kukui port's camera work (`bringup/camera`) builds on the same drivers.
+- **postmarketOS wiki (google-krane):** everything but the cameras works on mainline; accelerometer, magnetometer
+  and light sensors through the EC. pmaports MR 4733 notes that krane has no headphone jack.
+- **github.com/nosidak/FedoraOnDuet, github.com/hexdump0815/linux-mainline-on-arm-chromebooks:** Linux distro
+  images; nothing Android-specific.
+- **linux-mediatek list (Aug 2023):** USB-C display limited to 1280x720 on MT8183, the same DPI clock limit as in
+  patch 0001's notes.
+
+## Re-tests and pipeline fixes (2026-12-05 evening)
+- **QEMU re-test of the 17:25 image** (the MTK\_IRQ fix, `PWRSEQ_SIMPLE`, `GENERIC_ADC_THERMAL`, `loglevel=7` until
+  early-init): `GUEST=usb`, first boot, `sys.boot_completed=1` at 1330 s of uptime, `/proc/sys/kernel/printk`
+  = `4 4 1 7` (lowered by `gbos.rc` as intended), no tombstones. The setup wizard was on screen
+  (`build/out/usb7.png`).
+- **`goldfish-logcat` restarted every 5 s all boot long** (152 times in that run's serial log). It's the
+  emulator's `logcat -f /dev/hvc1 ${ro.boot.logcat}`, `class main` in `init.ranchu.rc`. Neither our QEMU nor the
+  Duet command line sets `androidboot.logcat`, so init fails to expand the arguments, and logs an error to the
+  console each time (on the Duet: the panel). Harmless to boot, since apexd has nothing to roll back on
+  `sys.init.updatable_crashing`. `vendor.sh` now marks it `disabled`.
+- **`sed -i` stripped SELinux labels from staged vendor files.** It writes a new file and renames it, and the
+  `security.selinux` xattr doesn't come along. Four files had been unlabeled for a while: `etc/fstab.ranchu`,
+  `etc/init/vpd-executor.rc`, `etc/init/gbos-net.rc` and (new tonight) `etc/init/hw/init.ranchu.rc`. Permissive mode
+  hid it; enforcing would have refused them. `vendor.sh` now edits through `sedl`, which puts the label back,
+  and ends by failing if any staged file is unlabeled. All four are `vendor_configs_file` again.
+- **QEMU test of the 17:51 image** (the above, plus kernel patches 0002/0003, the touch IDC, the Hammer keylayout,
+  Bluetooth firmware, `disable_rescue`, `goldfish-logcat` disabled, labels restored): first boot,
+  `sys.boot_completed=1` at 1239 s, printk `4 4 1 7`, no tombstones, setup wizard on screen (`usb8.png`).
+  `persist.sys.disable_rescue` reads `true`. No "takes DRM master over" in dmesg, as expected under QEMU: there
+  the composer is the first to open `card0`. `goldfish-logcat` never started. Inside the guest the new files
+  have their labels (`vendor_idc_file`, `vendor_keylayout_file`, `vendor_file`, `vendor_configs_file`). This is
+  the image to put on the stick: `build/out/gbos-duet-usb.img.zst`.

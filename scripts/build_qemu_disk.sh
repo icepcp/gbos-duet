@@ -28,4 +28,8 @@ python3 -I ~/gbos-duet/scripts/cpio_list.py $E/ramdisk.cpio $R >/dev/null
 sed -i -e 's#^/dev/block/vdc #/dev/block/by-name/userdata #' -e 's#^/dev/block/platform/a003c00.virtio_mmio/by-name/metadata#/dev/block/by-name/metadata#' $R/first_stage_ramdisk/fstab.ranchu
 mkdir -p $R/dev $R/proc $R/sys; cp ~/.android/adbkey.pub $R/adb_keys; chmod 644 $R/adb_keys
 (cd $R && find . | sort | cpio -o -H newc -R 0:0 --quiet) > $O/initrd.img
+# initrd-gbos.img: the same without the emulator kernel's modules, for our kernel (kernel.sh: virtio and the Duet
+# drivers are built in). First-stage init treats a listed module that fails to load as fatal.
+find $R/lib/modules -mindepth 1 -delete
+(cd $R && find . | sort | cpio -o -H newc -R 0:0 --quiet) > $O/initrd-gbos.img
 ls -lh $O

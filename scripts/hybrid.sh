@@ -14,7 +14,14 @@ sudo find $S/app $S/priv-app -type d -name oat -prune -exec rm -rf {} +
 for l in libdesktop_power_jni.so libjni.dylib.so libsimd_cesu8.dylib.so libsimdutf8.dylib.so libcombine.dylib.so; do
   [ -e $S/lib64/$l ] || { sudo test -e $M/lib64/$l && sudo cp -a $M/lib64/$l $S/lib64/ && echo "added $l"; } ; done
 # 5. mica platform permission/feature XMLs that emu lacks
-for d in permissions sysconfig; do for f in $(sudo ls $M/etc/$d); do sudo test -e $S/etc/$d/$f || { sudo cp -a $M/etc/$d/$f $S/etc/$d/ && echo "added etc/$d/$f"; }; done; done
+#    (never the strict-signature list: it pins mica's release certs, and everything is re-signed with test keys)
+for d in permissions sysconfig; do for f in $(sudo ls $M/etc/$d); do [ $f = preinstalled-packages-strict-signature.xml ] && continue
+  sudo test -e $S/etc/$d/$f || { sudo cp -a $M/etc/$d/$f $S/etc/$d/ && echo "added etc/$d/$f"; }; done; done
+sudo rm -f $S/etc/sysconfig/preinstalled-packages-strict-signature.xml
 # 6. re-sign framework-res with AOSP test platform key
-t=$(mktemp); sudo apksigner sign --key $K/platform.pk8 --cert $K/platform.x509.pem --in $S/framework/framework-res.apk --out $t && sudo cp $t $S/framework/framework-res.apk; rm -f $t $t.idsig
+#    (temp file is created by root under build/: root may not write a user's file in sticky /tmp, fs.protected_regular)
+t=~/gbos-duet/build/framework-res.signed.apk; sudo rm -f $t $t.idsig
+sudo apksigner sign --key $K/platform.pk8 --cert $K/platform.x509.pem --in $S/framework/framework-res.apk --out $t
+sudo cp $t $S/framework/framework-res.apk; sudo rm -f $t $t.idsig
+sudo apksigner verify --print-certs $S/framework/framework-res.apk | grep -m1 'SHA-256'
 sudo ls $S/framework | wc -l

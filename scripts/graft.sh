@@ -24,6 +24,15 @@ for d in permissions sysconfig default-permissions; do
   [ -d $MSE/etc/$d ] || continue; sudo mkdir -p $S/system_ext/etc/$d
   for f in $MSE/etc/$d/*; do case $(basename $f) in *qti*|*qualcomm*|*qcom*|*ims*|*cne*) continue;; esac; sudo cp -a $f $S/system_ext/etc/$d/; done
 done
+echo "== system_ext: super-partition-utils lazy HAL"
+# DesktopRepairModeService.removePartition (boot phase 520) blocks in
+# ServiceManager.waitForService("com.google.android.desktop.ISuperPartitionUtils/default"). Rust, ARMv8.0-clean.
+sudo cp -a $MSE/bin/hw/com.google.android.desktop.super-partition-utils $S/system_ext/bin/hw/
+sudo cp -a $MSE/etc/init/super-partition-utils.rc $S/system_ext/etc/init/
+# mica's file label super_partition_utils_exec has no domain transition in the emulator policy (see vendor.sh step 5)
+sudo sed -i '/^service /a\    seclabel u:r:su:s0' $S/system_ext/etc/init/super-partition-utils.rc
+sudo cp -a $MSE/etc/vintf/manifest/com.google.android.desktop.super-partition-utils.xml $S/system_ext/etc/vintf/manifest/
+sudo cp -a /mnt/gb/system_a/system/lib64/libsuper_partition_utils_aidl_V1.dylib.so $S/system/system/lib64/
 echo "== re-sign build-key APKs with AOSP test keys"
 declare -A MAP=([301aa3cb08113450]=platform [a4ed98934a2e64a7]=platform [6cecc50e34ae31bf]=testkey [d7756fd7771f570a]=testkey
                 [6e433e476ed0789c]=shared [781d7764dd7b9d35]=media)
