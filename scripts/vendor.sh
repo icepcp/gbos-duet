@@ -37,6 +37,31 @@ sudo rm -f $SV/etc/init/android.hardware.sensors-service-multihal.rc $SV/etc/vin
   $SV/etc/init/android.hardware.biometrics.fingerprint-service.ranchu.rc \
   $SV/etc/vintf/manifest/android.hardware.biometrics.fingerprint-service.ranchu.xml
 
+# 3b. Only the Duet's hardware. The emulator's vendor describes a phone (handheld_core_hardware.xml) and simulates its
+#    parts, so Android believed in a fingerprint reader (setup offered to enroll one: boot 7), three cameras (a
+#    rendered scene), UWB, Thread, a context hub, a vibrator, and a compass, barometer, thermometer, humidity and
+#    proximity sensor. Remove the simulations, and take every missing feature off the list in one Duet file
+#    (unavailable-feature wins whichever file declared it). Kept: the accelerometer, gyroscope and light sensor the
+#    Duet has behind its EC (no sensors HAL yet: COMPAT #8). Its two cameras have no driver yet (COMPAT #20): when
+#    they, or USB webcams, get one, the camera features come back with it.
+sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV/etc/permissions/android.hardware.fingerprint.prebuilt.xml \
+  $SV/bin/hw/android.hardware.camera.provider.ranchu $SV/bin/hw/android.hardware.camera.provider.ranchu_minigbm \
+  $SV/bin/hw/android.hardware.camera.provider@2.7-service-google $SV/etc/init/android.hardware.camera.provider.ranchu.rc \
+  $SV/etc/init/android.hardware.camera.provider.ranchu_minigbm.rc $SV/etc/init/android.hardware.camera.provider@2.7-service-google.rc \
+  $SV/etc/vintf/manifest/android.hardware.camera.provider.ranchu.xml $SV/etc/vintf/manifest/android.hardware.camera.provider@2.7-service-google.xml \
+  $SV/etc/config/emu_camera_*.json $SV/etc/permissions/android.hardware.camera.*.prebuilt.xml $SV/etc/permissions/android.hardware.uwb.xml \
+  $SV/apex/com.android.hardware.uwb.apex $SV/apex/com.android.hardware.threadnetwork-simulation-rcp.apex \
+  $SV/apex/com.android.hardware.contexthub.apex $SV/apex/com.android.hardware.vibrator.apex
+{ echo '<?xml version="1.0" encoding="utf-8"?>'
+  echo '<!-- gbos-duet (scripts/vendor.sh step 3b): hardware the Lenovo Duet does not have, or has without a driver yet. -->'
+  echo '<permissions>'
+  for f in fingerprint camera camera.any camera.autofocus camera.flash camera.front camera.external camera.level.full \
+           camera.capability.manual_post_processing camera.capability.manual_sensor camera.capability.raw camera.concurrent \
+           sensor.compass sensor.barometer sensor.ambient_temperature sensor.relative_humidity sensor.proximity \
+           uwb thread_network context_hub; do echo "    <unavailable-feature name=\"android.hardware.$f\" />"; done
+  echo '</permissions>'; } | sudo tee $SV/etc/permissions/gbos-duet-hardware.xml >/dev/null
+sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/gbos-duet-hardware.xml
+
 # 4. adb over QEMU user-net: static IP on eth0 (emulator normally drives it via virtio-wifi).
 sudo tee $SV/bin/gbos-net.sh >/dev/null <<'EOF'
 #!/system/bin/sh

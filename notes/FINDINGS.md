@@ -904,3 +904,26 @@ change: QEMU only reaches the code paths it happens to run.
 - **One SystemUI restart:** an ANR, KeyguardService taking 71 s to start at load 35 on the first boot. Under QEMU
   SystemUI never loads TFLite (the flag is unset), so this is emulation load, as on earlier cold boots.
 - Saved as the new warm snapshot.
+
+## Setup offered a fingerprint: the emulator's hardware list (Dec 6, COMPAT #27)
+
+The user, after boot 7: setup asked to set up a fingerprint, and the Duet has no reader. `pm list features` under
+QEMU (boot 8 image) showed what Android believed in, from the emulator's vendor (`handheld_core_hardware.xml`, single
+feature files, vendor APEXes): `fingerprint`; 11 camera features with 3 camera devices (the emulated camera HAL,
+`camera.provider@2.7-service-google` plus ranchu's, renders a synthetic scene from `emu_camera_*.json`); `uwb`,
+`thread_network`, `context_hub` (simulation APEXes); a vibrator (`vibratorIds = [1]`, the emulator's vibrator APEX);
+and compass, barometer, ambient temperature, humidity and proximity sensors. `vendor.sh` step 3 had already removed
+the fingerprint HAL's service and VINTF entry, but not its feature file, and the feature alone keeps
+FingerprintService running (with no sensor). The desktop setup wizard's dex never mentions fingerprint: the step comes
+from the screen-lock setup in Settings, which offers fingerprint when the service exists.
+
+Fix (`vendor.sh` step 3b): delete the simulations (fingerprint and camera services, camera configs, the UWB, Thread,
+context hub and vibrator APEXes, their feature files) and add `gbos-duet-hardware.xml`, which marks every missing
+feature `unavailable-feature` (SystemConfig drops those last, whichever file declared them). Kept: accelerometer,
+gyroscope and light, which the Duet has behind its EC (no sensors HAL yet). Warm boot of the 16:31 image: the
+feature list is exactly the Duet's; `Number of camera devices: 0`; `vibratorIds = []`; `cmd fingerprint`: "Can't
+find service". No new crashes (only the known Bluetooth HAL abort).
+
+gbos86 enables hardware paths only when it detects the device (its fingerprint HAL only for USB 27c6:6384). The
+Duet is one fixed device, so a static list is the equivalent; detection at boot would only matter for removable
+hardware (USB webcams, USB fingerprint readers), whose features Android reads from read-only partitions at boot.

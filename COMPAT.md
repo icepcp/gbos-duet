@@ -35,7 +35,7 @@ Status words:
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
 | 6 | Dec 6 10:47 | Dec 6 10:20 ("boot6b"; a 10:01 build without the WPA3 settings was announced, then replaced before use): logs that survive + GPU only + WPA3 settings + Wi-Fi diagnosis: `.img` sha256 `a2b61b1b…c6712e33`, `.zst` `2d5f2325…cdf6d817` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6b.img`) | **Wi-Fi connects** (the home network, WPA3). Setup asks to update; "check for updates" says up to date. Opening Privacy policy or Terms in setup makes the screen flicker (black ~1 s, picture ~3 s, repeating). **No logs again**: the logger made its folder (pstore console) but ChromeOS found `GBOS-LOGS` empty (#24). Restart at 486 s | `build/duet-logs/boot6-crashlog` (`duet-logs.sh`: the whole session's console from pstore) |
 | 7 | Dec 6 14:26 | Dec 6 12:42 ("boot7"): setup without a network, `GBOS-LOGS` on ext4 + `/metadata` copy + probes: `.img` sha256 `c56b0075…160c3e40`, `.zst` `a03fad1a…77765553` (archived as `build/out/archive/gbos-duet-usb-20261206-boot7.img.zst`) | **Setup finished** (Wi-Fi skipped). The logs survived (ext4; every probe "ok"). Wi-Fi connected after setup; HDMI works. ~3 min after going online, SystemUI crash-looped (SIGILL in its TFLite library, #25) until the screen stayed black; Restart from the power menu | `build/duet-logs/boot7` |
-| 8 | planned | Dec 6 15:27 ("boot8"): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup: `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`) | | |
+| 8 | planned | Dec 6 16:31 ("boot8b"; the 15:27 "boot8" was announced, then replaced before use): TensorFlow Lite for ARMv8.0 in SystemUI, no MultiDisplayProvider, no log backup, only the Duet's hardware declared: `.img` sha256 `adc0d0c9…4632b1c7d1`, `.zst` `824bf9dc…4b90ef8a` (archived as `build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst`) | | |
 
 ## Features, ranked
 
@@ -48,7 +48,7 @@ Status words:
 | 5 | **Bluetooth** | **Broken** | Kernel modules not loaded (no `AF_BLUETOOTH`). The HAL aborts (`FD_SET: file descriptor -1`) every time Bluetooth is switched on (QEMU, Dec 6). `/dev/rfkill` denied | Load `hci_uart`/`btqca` (via ueventd modalias), fix `/dev/rfkill` permissions, check that the HAL takes `hci0` |
 | 6 | **Google sign-in, Play Store** | **Untested** | Setup reached on the Duet; not taken past it yet | Go through setup on the Duet |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
-| 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed) | The kukui port's IIO sensors sub-HAL |
+| 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed). The features are declared (accelerometer, gyroscope, light; #27), the sensors not yet there | The kukui port's IIO sensors sub-HAL |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
 | 10 | **Brightness** | **Untested** | PWM backlight built in; drm\_hwcomposer drives it | Brightness slider |
 | 11 | **Power button: sleep screen, power menu** | **Works** (boot 5) | Short press turns the screen off and on; long press opens the power menu; Restart from it works | – |
@@ -60,13 +60,14 @@ Status words:
 | 17 | **USB-C devices** (hub, Ethernet, storage) | The stick and the hub's PD charging **Work** (boot 5); the rest **Untested** | | The USB keyboard in Android |
 | 18 | **External display over USB-C** | **Works** (boot 7: "hdmi works", the user) | IT6505 bridge in the kernel (patch 0001); 1080p30/720p60 at most. Seen on the hub's HDMI port | Resolution and audio over HDMI later |
 | 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
-| 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late |
+| 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late. Until then no camera is declared (#27): the emulator's virtual cameras are gone |
 | 21 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
 | 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL. New versions come as new images. Setup's update check loops (#26) | After the eMMC install |
 | 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | About 3 min from the USB boot to setup on boot 5's first boot. The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
 | 24 | **Logs on the stick** (`GBOS-LOGS`) | **Fixed** (boot 7 image) | Boots 5 and 6 lost every write made through the mounted FAT32 partition (cause unknown). Boot 7 made it ext4: the whole session survived, and every probe (start, boot completed, every 10 min, shutdown) read back "ok", on the stick's partition and in the `/metadata` copy | Boot 8's image drops the `/metadata` copy and the probes (one logger, not two) |
 | 25 | **SystemUI crash loop once online** (was "web pages flicker", boot 6) | **Blocker**; fix in the boot 8 image, tested under QEMU | Boot 7: ~3 min after Wi-Fi connected, SystemUI died every ~2.5 s with SIGILL (`ldaprb`, ARMv8.3) in mica's TensorFlow Lite, loading the back gesture's on-device model. Google's servers switch that model on (DeviceConfig `systemui/use_back_gesture_ml_model`) once the device is online, so QEMU never hit it. Boot 6's flicker came with turning Wi-Fi on (the user): very likely the same. Fix: the same TFLite version (2.11.0) from Maven Central, built for ARMv8.0; under QEMU it runs SystemUI's model where mica's dies (FINDINGS, "Boot 7 on the Duet") | Boot 8: online for 10+ min, no restarts; back swipe from either edge. **Proof the model ran**, from logcat (whole session now): SystemUI's pid logs `tflite` "Created TensorFlow Lite XNNPACK delegate" = fixed; `BackGestureTfClassifier` "Load TFLite file error" or "cannot predict; model not loaded" = still broken; neither = the flag never arrived, unconfirmed |
 | 26 | **Finishing setup** | **Fixed** (boot 7 image), offline | Online, setup required an update that can't be installed here (boot 6: the device presents itself as a Dell mica on its factory build). Boot 7 removed `ro.setupwizard.require_network=any`, so Wi-Fi can be skipped; setup reached the desktop. Online setup still loops | A newer mica fingerprint may end the loop (see #22 and the update plan in `handoff.md`) |
+| 27 | **What Android thinks the Duet has** | **Fixed** (boot 8b image; QEMU-checked) | Setup offered to enroll a fingerprint (boot 7, the user): the emulator's vendor declares a phone's hardware and simulates it. Android believed in a fingerprint reader, three cameras (a rendered scene), UWB, Thread, a context hub, a vibrator and five sensors the Duet lacks. Now the simulations are gone and `gbos-duet-hardware.xml` withdraws what's missing: the feature list is Wi-Fi, Bluetooth, Ethernet, touch, speaker and mic, accelerometer, gyroscope, light | Camera features return with a camera driver (#20); USB webcams and readers would need detection at boot (gbos86-style) |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 | – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
@@ -112,12 +113,15 @@ library was built for Dell's newer CPU. This image carries the same TFLite versi
 
 **Second goal: Google sign-in and the Play Store** (#6), which the crash loop blocked on boot 7.
 
-**What the image changes from boot 7's** (Dec 6 15:27, `.img` sha256 `467cb892…ea88f61d`, `.zst` `c1712311…2bd852a1`, archived as `build/out/archive/gbos-duet-usb-20261206-boot8.img.zst`):
+**What the image changes from boot 7's** (Dec 6 16:31, "boot8b", `.img` sha256 `adc0d0c9…4632b1c7d1`, `.zst` `824bf9dc…4b90ef8a`, archived as `build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst`):
 1. **SystemUI's TensorFlow Lite:** mica's 2.11.0 (ARMv8.2) replaced in `SystemUITitan.apk` by Maven Central's
    2.11.0 (plain ARMv8.0); the APK is re-aligned and re-signed with the platform key (`graft.sh`).
 2. **MultiDisplayProvider removed:** the emulator's extra-display app, which flooded logcat (`graft.sh`).
 3. **Logs:** the `/metadata` backup copy and the read-back probes are gone (ext4 kept everything on boot 7);
    `duet-logs.sh` no longer collects them.
+4. **Only the Duet's hardware** (#27): the emulator's simulated fingerprint reader, cameras, UWB, Thread, context
+   hub and vibrator are gone, and missing hardware is withdrawn in `gbos-duet-hardware.xml` (`vendor.sh` step 3b).
+   Setup no longer offers fingerprint (the user, boot 7).
 
 Unchanged: the kernel and its command line, the GPU (Mesa), Wi-Fi, setup without a network.
 
@@ -130,9 +134,12 @@ root with the snapshot attached through `qemu-nbd`, collects it. One SystemUI re
 71 s to start at load 35, first boot under emulation), not TFLite: the flag is unset under QEMU, so SystemUI never
 loads it there. The back swipe itself can't be tried under QEMU (no touchscreen, no server flags): that's the Duet's
 test.
+**Boot 8b** (vendor only; warm boot): Android's feature list is exactly the Duet's (no fingerprint, camera, UWB,
+Thread, context hub; sensors: accelerometer, gyroscope, light), 0 cameras, no vibrator, no fingerprint service.
 
 **Tests:**
-1. **Setup:** skip Wi-Fi again (online, setup still asks for an update it can't install, #26).
+1. **Setup:** skip Wi-Fi again (online, setup still asks for an update it can't install, #26). It shouldn't offer
+   a fingerprint any more.
 2. **Online:** connect Wi-Fi from quick settings and keep using it for 10+ minutes (Settings, Files, Chrome).
    Does the screen stay steady?
 3. **Back swipe:** in Settings, open a sub-page, then swipe in from the left edge, and again from the right edge:
@@ -146,8 +153,8 @@ test.
 1. In ChromeOS's console (VT2, as `chronos`), stick on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot8.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be c1712311c012e16ecba51491d3a1b9626f6b0b1123e44f164dd9e1892bd852a1
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot8b.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be 824bf9dcb3dd3ba4b92f7b973ad39db83ec2662759c0ba8aa0ecfff14b90ef8a
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts the stick's partitions on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
