@@ -50,6 +50,11 @@ run cat /sys/firmware/log > fwlog-this-boot.txt
     echo "$k=$(crossystem $k 2>/dev/null)"; done; } > crossystem.txt
 tr '\0' ' ' < /proc/device-tree/compatible > board.txt 2>/dev/null; echo >> board.txt
 grep -E 'CHROMEOS_RELEASE_(VERSION|BOARD|CHROME_MILESTONE)' /etc/lsb-release >> board.txt 2>/dev/null
+# Where ChromeOS gets the Bluetooth address from (presence and key names only, never an address): the firmware's
+# device tree, or the read-only VPD. Googlebook needs the same source if the controller comes up unconfigured.
+{ echo "ChromeOS Bluetooth: controllers [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]," \
+    "local-bd-address in the device tree: $(find /proc/device-tree -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)," \
+    "RO VPD mac keys: [$(vpd -i RO_VPD -l 2>/dev/null | grep -o '^"[a-z_]*mac[0-9]*"' | tr -d '"' | tr '\n' ' ')]"; } >> board.txt
 # ramoops as set up by the firmware: if a record is missing (e.g. no dmesg-ramoops), these say whether it could
 # have been there. crash_reporter's own log says whether it took a record out of pstore at boot.
 { for f in /sys/module/ramoops/parameters/*; do [ -e "$f" ] && echo "${f##*/}=$(cat "$f" 2>/dev/null)"; done

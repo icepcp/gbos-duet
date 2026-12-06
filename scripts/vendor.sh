@@ -16,12 +16,17 @@ sedl() { local f=${!#} l; l=$(sudo getfattr --absolute-names --only-values -n se
 #    ro.hardware.egl is NOT set here: init.ranchu.rc sets it in early-init from the command line's
 #    androidboot.hardwareegl, which is angle under QEMU (no GPU: ANGLE on SwiftShader) and mesa on the Duet (step 9).
 #    A build.prop value would win over the command line (read-only, loaded first): it did until Dec 6.
+#    ro.hardware.vulkan the same way (init.ranchu.rc, from androidboot.hardware.vulkan): pastel (SwiftShader) only
+#    under QEMU, where ANGLE needs it (run_qemu.sh adds it). The Duet has no Vulkan driver (boot 8: Chrome chose
+#    ANGLE on SwiftShader Vulkan, and its GPU process crashed every ~2 s, "Bad file descriptor" exporting a sync fd
+#    SwiftShader can't export; pages flickered and never showed). Without Vulkan, Chrome draws with GLES on the
+#    Mali (Mesa, step 9). Its features are withdrawn in step 3b. The Mali's own Vulkan (PanVK) refuses Bifrost
+#    v6 unless forced (PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, the kukui port) and reports Vulkan 1.0 only.
 sudo cp -a /mnt/cf/vk/lib64/hw/vulkan.pastel.so $SV/lib64/hw/vulkan.pastel.so
 sudo tee -a $SV/build.prop >/dev/null <<'EOF'
 # gbos-duet: guest (software) rendering under plain QEMU
 ro.vendor.hwcomposer.mode=client
 ro.vendor.hwcomposer.display_finder_mode=drm
-ro.hardware.vulkan=pastel
 ro.hardware.gralloc=minigbm
 debug.hwui.renderer=skiagl
 debug.sf.nobootanimation=1
@@ -36,6 +41,11 @@ sedl -e 's#^/dev/block/vdc #/dev/block/by-name/userdata #' \
 sudo rm -f $SV/etc/init/android.hardware.sensors-service-multihal.rc $SV/etc/vintf/manifest/android.hardware.sensors-multihal.xml \
   $SV/etc/init/android.hardware.biometrics.fingerprint-service.ranchu.rc \
   $SV/etc/vintf/manifest/android.hardware.biometrics.fingerprint-service.ranchu.xml
+#    And bt_vhci_forwarder, the bridge to the emulator host's virtual Bluetooth controller (/dev/vhci, virtio
+#    console): it ran on the Duet too (boot 8), and with hci_vhci loaded it would add a fake controller.
+sudo rm -f $SV/bin/bt_vhci_forwarder
+sedl '/^service bt_vhci_forwarder /,/^$/d' $SV/etc/init/hw/init.ranchu.rc
+if sudo grep -q bt_vhci_forwarder $SV/etc/init/hw/init.ranchu.rc; then echo "bt_vhci_forwarder still in init.ranchu.rc" >&2; exit 1; fi
 
 # 3b. Only the Duet's hardware. The emulator's vendor describes a phone (handheld_core_hardware.xml) and simulates its
 #    parts, so Android believed in a fingerprint reader (setup offered to enroll one: boot 7), three cameras (a
@@ -43,7 +53,9 @@ sudo rm -f $SV/etc/init/android.hardware.sensors-service-multihal.rc $SV/etc/vin
 #    proximity sensor. Remove the simulations, and take every missing feature off the list in one Duet file
 #    (unavailable-feature wins whichever file declared it). Kept: the accelerometer, gyroscope and light sensor the
 #    Duet has behind its EC (no sensors HAL yet: COMPAT #8). Its two cameras have no driver yet (COMPAT #20): when
-#    they, or USB webcams, get one, the camera features come back with it.
+#    they, or USB webcams, get one, the camera features come back with it. No Vulkan either (step 1): the four
+#    Vulkan features go too, so apps take their GLES path. Under QEMU, ANGLE still uses SwiftShader Vulkan inside
+#    the GLES driver, which needs no feature.
 sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV/etc/permissions/android.hardware.fingerprint.prebuilt.xml \
   $SV/bin/hw/android.hardware.camera.provider.ranchu $SV/bin/hw/android.hardware.camera.provider.ranchu_minigbm \
   $SV/bin/hw/android.hardware.camera.provider@2.7-service-google $SV/etc/init/android.hardware.camera.provider.ranchu.rc \
@@ -51,14 +63,17 @@ sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV
   $SV/etc/vintf/manifest/android.hardware.camera.provider.ranchu.xml $SV/etc/vintf/manifest/android.hardware.camera.provider@2.7-service-google.xml \
   $SV/etc/config/emu_camera_*.json $SV/etc/permissions/android.hardware.camera.*.prebuilt.xml $SV/etc/permissions/android.hardware.uwb.xml \
   $SV/apex/com.android.hardware.uwb.apex $SV/apex/com.android.hardware.threadnetwork-simulation-rcp.apex \
-  $SV/apex/com.android.hardware.contexthub.apex $SV/apex/com.android.hardware.vibrator.apex
+  $SV/apex/com.android.hardware.contexthub.apex $SV/apex/com.android.hardware.vibrator.apex \
+  $SV/etc/permissions/android.hardware.vulkan.compute.xml $SV/etc/permissions/android.hardware.vulkan.level.xml \
+  $SV/etc/permissions/android.hardware.vulkan.version.xml $SV/etc/permissions/android.software.vulkan.deqp.level.xml
 { echo '<?xml version="1.0" encoding="utf-8"?>'
   echo '<!-- gbos-duet (scripts/vendor.sh step 3b): hardware the Lenovo Duet does not have, or has without a driver yet. -->'
   echo '<permissions>'
   for f in fingerprint camera camera.any camera.autofocus camera.flash camera.front camera.external camera.level.full \
            camera.capability.manual_post_processing camera.capability.manual_sensor camera.capability.raw camera.concurrent \
            sensor.compass sensor.barometer sensor.ambient_temperature sensor.relative_humidity sensor.proximity \
-           uwb thread_network context_hub; do echo "    <unavailable-feature name=\"android.hardware.$f\" />"; done
+           uwb thread_network context_hub vulkan.level vulkan.version vulkan.compute; do echo "    <unavailable-feature name=\"android.hardware.$f\" />"; done
+  echo '    <unavailable-feature name="android.software.vulkan.deqp.level" />'
   echo '</permissions>'; } | sudo tee $SV/etc/permissions/gbos-duet-hardware.xml >/dev/null
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/gbos-duet-hardware.xml
 
@@ -128,8 +143,12 @@ echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
 #    - Wi-Fi: QCA6174 on SDIO. ath10k + cfg80211/mac80211 are modules of our kernel (kernel.sh), loaded once
 #      /vendor/firmware (set as firmware path in init.ranchu.rc early-init) is mounted. Firmware and the Duet's
 #      board data ("variant=LE_Krane", which the upstream krane DTS selects) come from linux-firmware (sources.sh).
-#    - Bluetooth: QCA6174 on UART. Firmware only for now (the modules aren't loaded yet; see notes/HARDWARE.md).
-#      The krane DTS asks for qca/nvm_00440302_i2s.bin; linux-firmware's file for it is nvm_00440302_i2s_eu.bin.
+#    - Bluetooth: QCA6174 on UART1. The krane DTS asks for qca/nvm_00440302_i2s.bin; linux-firmware's file for it
+#      is nvm_00440302_i2s_eu.bin. gbos.rc loads hci_uart; the UART itself needs 8250.nr_uarts on the command line
+#      (kernel/cmdline-duet.txt: GKI's 8250 has no ports, so neither UART probed until boot 9: -EINVAL).
+#      The emulator's HAL (user bluetooth) unblocks through /dev/rfkill, root-only until this rule, and finds hci0
+#      over the mgmt socket. The QCA6174A (ROME) answers the LE_ADV_FILTER (APCF) vendor query with a truncated
+#      opcode and the stack aborts: the kukui LineageOS port's fix, the same property as trogdor's LineageOS.
 #    - Density from androidboot.lcd.density (240 on the Duet's 10.1" 1920x1200 panel).
 #    - Touchscreen (Goodix I2C-HID: 27c6:0e30 on sku176, 27c6:0e31 on sku0; finger and pen nodes share the id):
 #      the panel scans out portrait and SurfaceFlinger turns it by the panel's rotation (270), but touch isn't
@@ -169,6 +188,8 @@ sudo cp ~/gbos-duet/dl/fw/ath10k/QCA6174/hw3.0/{firmware-sdio-6.bin,board-2.bin}
 sudo mkdir -p $SV/firmware/qca
 sudo cp ~/gbos-duet/dl/fw/qca/rampatch_00440302.bin $SV/firmware/qca/
 sudo cp ~/gbos-duet/dl/fw/qca/nvm_00440302_i2s_eu.bin $SV/firmware/qca/nvm_00440302_i2s.bin
+echo "/dev/rfkill               0660   bluetooth  bluetooth" | sudo tee -a $SV/etc/ueventd.rc >/dev/null
+echo "bluetooth.le.disable_apcf_extended_features=1" | sudo tee -a $SV/build.prop >/dev/null
 KM=$(ls -d ~/gbos-duet/kernel/out/modules/lib/modules/* 2>/dev/null | head -1)
 if [ -n "$KM" ]; then   # flat copy of our kernel's modules + a modules.dep with bare names, for modprobe -d
   sudo mkdir -p $SV/lib/modules/gbos
@@ -204,6 +225,16 @@ on early-init && property:ro.boot.gbos.target=duet
 
 on early-boot && property:ro.boot.gbos.target=duet
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos cfg80211 mac80211 ath10k_sdio
+    # Bluetooth: QCA6174 on UART1 (serdev; needs 8250.nr_uarts on the command line). hci_uart brings bluetooth,
+    # btqca and rfkill; btqca loads the rampatch and NVM from /vendor/firmware/qca when hci0 registers.
+    exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
+    # Brightness: drm_hwcomposer (user system, group graphics) writes the backlight itself. Root-owned, every write
+    # failed (EACCES, boot 8) and took the frame with it: a black flash per slider step, brightness unchanged.
+    # The backlight is built in, and the composer (class hal) starts at boot, after this.
+    chown system graphics /sys/class/backlight/backlight_lcd0/brightness
+    chown system graphics /sys/class/backlight/backlight_lcd0/bl_power
+    chmod 0664 /sys/class/backlight/backlight_lcd0/brightness
+    chmod 0664 /sys/class/backlight/backlight_lcd0/bl_power
 
 # Live USB: never enter system suspend. Suspend/resume can power-cycle USB, and the stick holds every partition.
 # (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
@@ -274,7 +305,12 @@ dmesg -w > $D/kernel.txt 2>&1 &
   if ls /sys/fs/pstore/* >/dev/null 2>&1; then mkdir $D/pstore-previous-boot; cp /sys/fs/pstore/* $D/pstore-previous-boot/; fi ) &
 ( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; getprop > $D/props-boot-completed.txt
   { echo; echo "Booted after $(up) s. SurfaceFlinger draws with (ro.hardware.egl=$(getprop ro.hardware.egl)):"
-    dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'; } >> $D/info.txt
+    dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'
+    echo "Vulkan driver: [$(getprop ro.hardware.vulkan)] (empty on the Duet: none)"
+    echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
+    echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /proc/device-tree -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
+    echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
+  } >> $D/info.txt
   ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
