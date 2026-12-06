@@ -577,6 +577,16 @@ ARMv8.0. Code compiled under QEMU would therefore run on the Duet as well.
 
 ## GPU: Mesa Panfrost from the kukui port, with a per-boot fallback (2026-12-06)
 
+> **Update (boot 5, Dec 6 09:13):** on the Duet the GPU works ("much smoother", the user). The selector, watchdog,
+> `gpu-failed`, `gbos.cfg` and `gpu.txt` described below were **removed for boot 6** (the user's rule: once the new
+> feature works, remove the old one). Now `ro.hardware.egl` comes only from the command line: `mesa` on the Duet,
+> `angle` under QEMU (`run_qemu.sh`). The catch found on the way: `vendor.sh` step 1 had put `ro.hardware.egl=angle`
+> in `vendor/build.prop`, which init loads before any `.rc` runs, so the command line never mattered (boot 5's
+> console: `init: Unable to set property 'ro.hardware.egl' ... already set`). Checked in QEMU: the Duet's command
+> line gives `ro.hardware.egl=mesa` and SurfaceFlinger loads Mesa (then aborts, "no suitable EGLConfig", as QEMU
+> has no Mali); QEMU's gives `angle` and boots. Each boot's `info.txt` names the renderer (`dumpsys
+> SurfaceFlinger`'s `GLES:` line). The rest of this section is the history of boot 5's design.
+
 The user asked for GPU support in the next image. QEMU has no Mali, so only the Duet can test it; the design
 makes a failed attempt cost nothing but a few seconds of black screen.
 
@@ -659,3 +669,22 @@ SwiftShader reports ES 3.1 and Panfrost on the G72 does 3.1. `cmdline-duet.txt` 
 - Image: `gbos-duet-usb.img` sha256 `df328615f6ce776d33385f3a631058d6a29ebeb2bf7023634b45b04e5cda6338`, `.zst`
   `d460ef36e2147b2dbb85b78c8b5083ef2112bc385d0f8f9b5256e97bf675b92f` (2.36 GB), archived in `build/out/archive/`.
   Two builds from the same inputs gave the same image.
+
+## Boot 5 on the Duet: logs lost before the boot folder (2026-12-06)
+
+The user's copy of `GBOS-LOGS` (Files app zip, then a raw `dd` of `sda6`, 36 KB as zstd) after boot 5:
+- `README.txt`, `gbos.cfg` and `next-boot.txt` (`2`), all created at 09:13:08 UTC: the clock was right, and the
+  logger ran through `echo $((n + 1)) > next-boot.txt`.
+- **No boot folder:** the root directory's entries after `next-boot.txt` are the user's zip (`Archive.zip`, deleted,
+  renamed to `gbos-logs-1.zip`, cluster 7). No deleted entry for a boot folder either, and no log text anywhere in
+  the 1 GiB (`Linux version`, `boot 1, started`: none). Cluster 7, the first free one after `next-boot.txt`'s 6,
+  went to the zip. So `mkdir` never succeeded: the script failed or died right there.
+- The console photos (level ≤ 3 from 5.77 s) show no I/O, SCSI or FAT errors in that window, and no oops.
+  `fsck.vfat -n`: only the dirty bit (Android restarted without unmounting).
+- Ruled out: a tmpfs over `/mnt` (first-stage init mounts it; nothing later does), vold (its fstab only manages
+  `vdf`), the logger's own pruning (needs more than 1 or 8 folders).
+- Cause still unknown. Boot 6's logger reports each step at level 3 (panel, pstore console record), retries `mkdir`,
+  and init starts it again at post-fs-data and boot completed if it died (`stdio_to_kmsg` for its errors).
+  Tested in QEMU by killing it: init logs `Service 'gbos-logsave' (pid N) received SIGKILL`, the new start logs
+  `start 2 ... the previous start died after: logging to ...` and writes a new folder that says so.
+  `CONFIG_DETECT_HUNG_TASK=y` (120 s) would print a hang's stack at level 3.

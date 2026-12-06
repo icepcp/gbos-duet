@@ -8,7 +8,7 @@ CMD="console=ttyAMA0 earlycon printk.devkmsg=on loglevel=1 androidboot.console=t
 androidboot.boot_devices=a003e00.virtio_mmio androidboot.selinux=${SELINUX:-permissive} androidboot.serialno=GBOSDUET01 \
 androidboot.verifiedbootstate=orange androidboot.gbos.target=qemu androidboot.qemu=1 qemu=1 androidboot.lcd.density=160 \
 androidboot.hardware.gralloc=minigbm androidboot.hardwareegl=angle androidboot.hardware.vulkan=pastel \
-androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 ${EXTRA_CMDLINE:-}"
+androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 androidboot.gbos.adbtcp=1 ${EXTRA_CMDLINE:-}"
 INITRD=${INITRD:-$O/initrd.img}
 DRIVE="-drive if=none,id=d0,file=$O/disk.raw,format=raw,cache=unsafe -device virtio-blk-device,drive=d0"
 if [ "${GUEST:-}" = usb ]; then
@@ -18,10 +18,10 @@ if [ "${GUEST:-}" = usb ]; then
   IMG=${IMG:-$O/gbos-duet-usb.img}; KERNEL=${KERNEL_USB:-$HOME/gbos-duet/kernel/out/arch/arm64/boot/Image}
   INITRD=$O/initrd-gbos.img; U=$(sgdisk -i 1 $IMG | awk '/unique GUID/{print tolower($4)}')
   # QEMU has no Mali: ANGLE on SwiftShader instead of the Duet's Mesa (EGL=mesa keeps Mesa, to check the Duet's
-  # selection: SurfaceFlinger then aborts, "no suitable EGLConfig").
+  # selection: SurfaceFlinger then aborts, "no suitable EGLConfig"). adb over TCP, forwarded to the host's loopback.
   CMD="$(sed -e 's/console=tty0/console=ttyAMA0 earlycon/' -e 's/androidboot.console=ttyS0/androidboot.console=ttyAMA0/' \
     -e "s/%U/$U/" -e "s/androidboot.hardwareegl=mesa/androidboot.hardwareegl=${EGL:-angle}/" \
-    $HOME/gbos-duet/kernel/cmdline-duet.txt) ${EXTRA_CMDLINE:-}"
+    $HOME/gbos-duet/kernel/cmdline-duet.txt) androidboot.gbos.adbtcp=1 ${EXTRA_CMDLINE:-}"
   # Boot a throwaway copy-on-write overlay, never the image itself: a boot formats userdata and stores a metadata
   # key, and the image must stay pristine for the stick. (OVERLAY_KEEP=1 resumes the previous overlay.)
   # WARM=1: put the overlay on top of a saved, completed first boot (scripts/qemu_warm_save.sh) instead of the bare

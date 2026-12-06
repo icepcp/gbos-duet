@@ -101,7 +101,7 @@ still permissive, and the grafted HALs run as `su`.
 For the Duet there is now a live-USB image. ChromeOS stays on the eMMC.
 - **Kernel:** our own (ACK 6.12 with mainline MT8183 support).
 - **Composer:** drm\_hwcomposer instead of the virtio-only ranchu one.
-- **Rendering:** SwiftShader. The Mali GPU (Panfrost) comes later.
+- **Rendering:** the Mali GPU through Mesa Panfrost (GLES 3.1) on the Duet; ANGLE on SwiftShader under QEMU.
 - **External display:** the USB-C DisplayPort bridge is described in the kernel (from ChromeOS, via
   postmarketOS). Up to 1080p30.
 - **Learned from the kukui LineageOS port**, which runs on the same tablet: the display handover between

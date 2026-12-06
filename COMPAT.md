@@ -33,12 +33,13 @@ Status words:
 | 3 | Dec 6 00:56 | Dec 5 (MTK\_IRQ off) | Kernel without interrupts; the stick never appeared; panic | `build/duet-logs/20261206-010955` (pstore) |
 | 4 | Dec 6 ~05:18 | Dec 5 17:51 | **Setup wizard, usable.** Display, touch, volume and power keys work; Wi-Fi lists networks (it never connected: #14) | Photo of the screen only |
 | 5 | Dec 6 09:13 | Dec 6 08:33, logs + GPU: `.img` sha256 `df328615…cda6338`, `.zst` `d460ef36…f675b92f` (archived as `build/out/archive/gbos-duet-usb-20261206-boot5.img`) | **GPU works: "much smoother"** (user). Console, a short black screen, then setup in about 3 min. Battery shown and charging through the hub's PD port; power button short and long press work. Wi-Fi: password entered, stays "Saved". **No logs saved**: the logger stopped right after writing `next-boot.txt` (#24). Not tested: brightness, USB keyboard, HDMI, Bluetooth | Console photos; the log partition (`build/duet-logs/boot5-stick`, `gbos-logs-part.img.zst`): three files, no boot folder |
+| 6 | planned | Dec 6 10:01, logs that survive + GPU only + Wi-Fi diagnosis: `.img` sha256 `83b90a8a…9029a50f`, `.zst` `7e59b1f8…02143e91` (archived as `build/out/archive/gbos-duet-usb-20261206-boot6.img`) | | `GBOS-LOGS` + `duet-logs.sh` |
 
 ## Features, ranked
 
 | # | Feature | Status | Evidence | Next step |
 | --- | --- | --- | --- | --- |
-| 1 | **adb security** | **Broken** | `ro.adb.secure=0`, no keys: anyone on the same network gets a root shell over :5555 (checked in QEMU, Dec 6) | Require keys; the user's key goes on the stick's FAT partition |
+| 1 | **adb security** | **Closed on the Duet** (boot 6 image) | Was: `ro.adb.secure=0`, no keys, adbd on :5555, so anyone on the same network got a root shell (checked in QEMU, Dec 6). Now adbd listens on TCP only with `androidboot.gbos.adbtcp=1`, which only `run_qemu.sh` passes. The build host can't reach the Duet anyway | If adb on the Duet is ever needed: keys, the user's key on the stick's FAT partition |
 | 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; the logs that would name the renderer were lost) | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
 | 3 | **Speaker and microphone** | **Untested**, almost certainly not working | The audio HAL is the emulator's (ranchu), and nothing sets the MT8183 mixer routes | Test the hardware path directly (routes + tone), then point a HAL at the card |
 | 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
@@ -94,82 +95,68 @@ list comes from boot 5's logs.
 | `healthd: Failed to lookup glob /sys/devices/platform/*gcdd/system_dev_stat: -3` (boot 5, QEMU too) | **Expected** | Googlebook's health HAL looks for a sysfs path on its own hardware |
 | `logd: FrameworkListener: read() failed (Connection reset by peer)` (boot 5, QEMU too) | **Expected** | A log client hung up; harmless |
 
-## Next boot (5): GPU and logs, Dec 6
+## Next boot (6): logs that survive, GPU only, Wi-Fi diagnosis, Dec 6
 
-**Primary goal: the GPU.** Googlebook draws with the Duet's Mali-G72 (Mesa Panfrost) instead of the CPU, and every
-boot leaves its logs on the stick. QEMU has no Mali, so this boot is the GPU's first real test.
-- **Success:** the UI is clearly smoother than on boot 4, and `GBOS-LOGS/boot-00001_*/gpu.txt` says
-  `GPU works: Mali-G72 (Panfrost)` (or similar). `kernel.txt`, `logcat.txt` and `props-boot-completed.txt` are there.
-- **Useful partial result:** the boot falls back to the CPU by itself. The screen goes black for up to about a
-  minute while the framework restarts, then the UI looks like boot 4. `gpu.txt` then says `FALLBACK` and why, with the
-  kernel's GPU lines and SurfaceFlinger's log: that's what the next fix works from.
-- **Failure:** a black or frozen screen that doesn't recover within about 3 minutes (see Recovery), no boot folder,
-  or something that worked on boot 4 stops working.
+**Primary goal: the logs reach the stick.** Boot 5 proved the GPU but saved no logs, so its Wi-Fi failure can't be
+read. This image's logger reports each step on the screen and restarts itself if it dies.
+- **Success:** `GBOS-LOGS` has a `boot-00001_*` folder with `kernel.txt`, `logcat.txt`, `net.txt`, and an
+  `info.txt` whose last lines name the Mali (`GLES: ... Mali-G72 ... Panfrost ...`). The UI is as smooth as boot 5.
+- **Useful partial result:** a folder from a restarted logger (its `info.txt` says "logger start 2"): its
+  `kernel.txt` then says how the first one died.
+- **Failure:** no folder again. Then the console lines starting with `gbos-logsave:` (a photo) and the Duet's
+  crash memory (`duet-logs.sh` after a Restart) say where it stopped.
 
-**What the image changes from boot 4's** (Dec 5 17:51):
-1. **GPU:** Mesa 25.3 Panfrost (GLES 3.1), the GLES driver from the kukui LineageOS port, chosen at every boot by
-   `gbos-gpu`. If the driver doesn't load, SurfaceFlinger keeps crashing, its renderer isn't the Mali, it never
-   reports a renderer within 120 s, or the kernel logs GPU faults, it switches to the CPU, restarts the framework
-   (no reboot) and writes `gpu-failed`, so later boots of the same image stay on the CPU. With the GPU, desktop
-   window shadows are off (as in the kukui port: on the G72 that pass halves the frame rate).
-2. **Logs on the stick** (`GBOS-LOGS`, partition 6), with `gpu.txt` per boot.
-3. **`gbos.cfg`** on `GBOS-LOGS`: `gpu=off` turns the GPU off from ChromeOS's Files app, no reflash.
-4. **GLES version** advertised as 3.1 (was 3.2, more than either renderer has).
-5. The emulator's module loader no longer runs, so boot 4's "Failed to insmod" lines and backtrace should be gone.
-6. A fixed, reproducible disk layout (super is 7 GiB), so later images can come as small updates.
+**What the image changes from boot 5's** (Dec 6 08:33):
+1. **GPU only:** Mesa is the Duet's renderer, chosen by the kernel command line. The CPU fallback, its watchdog,
+   `gbos.cfg`, `gpu-failed` and `gpu.txt` are gone (the user: once the new feature works, remove the old one).
+2. **The logger:** each step goes to the kernel log at a level the screen shows, so expect three lines around
+   6–10 s: `gbos-logsave: mounted ...`, `boot 1 ...`, `logging to ...`. It retries making the folder, and init
+   starts it again later in the boot if it died.
+3. **Wi-Fi diagnosis:** verbose Wi-Fi logging (framework and supplicant, into logcat) and `net.txt` (Wi-Fi state
+   and addresses, every minute). No change to Wi-Fi itself yet.
+4. **No adb over the network** on the Duet (it was an open root shell to anyone on the same Wi-Fi).
 
-Unchanged: the kernel (only its command line's GLES version), Wi-Fi, touch and the rest. **adb is still open as
-root to anyone on the same Wi-Fi**, as on boot 4; keys come with boot 6.
+Unchanged: the kernel (its command line now says `hardwareegl=mesa`), Wi-Fi drivers, touch and the rest.
 
-**Secondary tests (by touch, once the setup screen is up):**
-1. **Smoothness:** swipe between setup screens, pull down quick settings, scroll a list. Smoother than boot 4?
-2. **A restart during boot:** did the screen go black for a few seconds and come back (a GPU fallback looks like
-   that)?
-3. **Battery:** does the status bar show a level, and does it switch to charging with the charger on the hub's
-   PD port?
+**Tests (by touch, once the setup screen is up):**
+1. **Smoothness:** as smooth as boot 5?
+2. **Wi-Fi, home network:** note its security (WPA2, WPA3 or mixed) and band, try to connect, and note the exact
+   message. Then open the network's settings › Privacy › **Use device MAC**, and try again.
+3. **Wi-Fi, phone hotspot** (WPA2, 2.4 GHz if the phone offers it): does it connect?
 4. **Brightness:** does the quick-settings slider dim the screen?
-5. **Power button:** a short press turns the screen off and on; a long press opens the power menu.
-6. **The hub:** does the USB keyboard type in Android (e.g. the Wi-Fi password field)? Does a monitor on the
-   hub's HDMI port show anything? (Unplug it again if the Duet's own screen misbehaves.)
-7. **Bluetooth:** switch it on. A crash is expected (the kernel modules aren't loaded yet); it gets logged.
-8. **Setup:** how far does it get (Wi-Fi, Google sign-in, Play)?
-9. **Timing:** roughly how long from choosing the USB boot to the setup screen?
+5. **The hub:** does the USB keyboard type (e.g. the Wi-Fi password)? Does a monitor on its HDMI port show
+   anything?
+6. **Bluetooth:** switch it on (a crash is expected; it gets logged).
+7. **Optional:** a photo of the console if `gbos-logsave:` lines show up.
 
 **Checklist:**
-1. On the Duet, in ChromeOS's console (VT2, logged in as `chronos`), with the stick and the USB keyboard on the
-   hub:
+1. On the Duet, in ChromeOS's console (VT2, as `chronos`), stick and USB keyboard on the hub:
    ```
    cd ~/Downloads
-   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot5.img.zst gbos-duet-usb.img.zst
-   sha256sum gbos-duet-usb.img.zst          # must be d460ef36e2147b2dbb85b78c8b5083ef2112bc385d0f8f9b5256e97bf675b92f
+   scp <you>@<build-host>:gbos-duet/build/out/archive/gbos-duet-usb-20261206-boot6.img.zst gbos-duet-usb.img.zst
+   sha256sum gbos-duet-usb.img.zst          # must be 7e59b1f81f1981e1a737bb3d2aec196d5c94fb86d0f8ac4c5bfa328e02143e91
    lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda. Never mmcblk0: that's ChromeOS
    sudo umount /dev/sda?* 2>/dev/null       # ChromeOS mounts GBOS-LOGS on its own
    zstd -dc gbos-duet-usb.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
    lsblk /dev/sda                           # six partitions, sda1 to sda6
    ```
-   That's the same `zstd -dc ... | dd` that worked for boot 4. The image is new from the partition table up, so
-   it's a full write this once.
-2. Reboot, and in the developer screen's menu choose **Boot from external disk** (volume keys move, power
-   selects).
+   A full write again: it gives a fresh data partition, so nothing from boot 5 (its GPU setting) carries over.
+2. Reboot, developer screen › **Boot from external disk**.
 3. Do the tests.
-4. **Shut down from the power menu**, not by holding the power button.
-5. Start ChromeOS, sign in, open **Files › GBOS-LOGS**. Zip the `boot-*` folder (right-click › Zip selection)
-   and send it here with your answers.
+4. Power menu › **Restart** (the restart keeps the kernel log in the Duet's memory), then Ctrl+D into ChromeOS and
+   sign in (the log script saves into Downloads).
+5. In VT2:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/duet-logs.sh | sudo bash
+   scp -r /media/removable/GBOS-LOGS/boot-* ~/Downloads/gbos-logs-*.tar.gz <you>@<build-host>:gbos-duet/build/duet-logs/
+   ```
+   Then tell me in the session, with your answers to the tests.
 
 **Recovery:**
-- **Black or frozen screen for more than about 3 minutes** (the GPU "works" but draws nothing, a case the
-  fallback can't see): hold power for 10 s, start ChromeOS, open **Files › GBOS-LOGS › gbos.cfg**, delete the `#`
-  in front of `gpu=off`, save, and boot the stick again: it draws with the CPU, as on boot 4. Send the first boot's
-  folder too. From the console instead (VT2, stick in): `sudo sed -i 's/^#gpu=off/gpu=off/'
-  /media/removable/GBOS-LOGS/gbos.cfg`.
-- **Hang or reboot loop with no `boot-*` folder:** the kernel died before Android. Run `duet-logs.sh` in VT2
-  (`docs/duet-usb.md`, "If it doesn't come up") and send its `summary.txt`.
-- ChromeOS on the eMMC is never touched. The Dec 6 06:48 image (logs, no GPU) is archived on the build host.
+- **The console stays up, or the screen black, for more than about 10 minutes:** hold power for 10 s, start
+  ChromeOS, do step 5 anyway (the crash memory is the evidence). To get a working system back, write boot 5's image
+  again: `build/out/archive/gbos-duet-usb-20261206-boot5.img.zst`, sha256 `d460ef36…f675b92f`.
+- ChromeOS on the eMMC is never touched.
 
-**After this (boot 6):** the hardware report (`hwcheck.txt`), speaker and microphone self-tests, the Bluetooth
-modules and `/dev/rfkill`, adb with keys, ideally as the first small block update. GPU follow-ups:
-- the watchdog reads SurfaceFlinger's renderer line from a `logcat` stream into tmpfs (or `dumpsys SurfaceFlinger`)
-  instead of `logcat -d` every 2 s, which can miss a line once the ring buffer rotates;
-- `gpu.txt` gets a `dumpsys gpu` / `dumpsys SurfaceFlinger` snapshot a minute after boot completes. The success
-  check only covers SurfaceFlinger: whether apps load Mesa too (with `ro.hardware.egl=angle` still set) is
-  what that snapshot shows.
+**After this (boot 7):** Wi-Fi from these logs; then the hardware report, speaker and microphone, the Bluetooth
+modules and `/dev/rfkill`, and small block updates instead of full writes.

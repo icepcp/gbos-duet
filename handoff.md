@@ -30,10 +30,14 @@ emulated ARMv8.0 CPU (the Duet's ISA level), the real Googlebook framework now b
     such gap. The next image also has fixes taken from the kukui LineageOS port (DRM master, touch rotation,
     keyboard top row, Bluetooth firmware, battery uevents; `notes/FINDINGS.md`).
   - **Attempt 4 (Dec 6, image of Dec 5 17:51): Googlebook's setup wizard on the Duet, usable.** Touchscreen,
-    Wi-Fi, volume and power keys work. Since then, every boot's kernel log and logcat are saved on the stick
-    (partition `GBOS-LOGS`, readable from ChromeOS), and `dlkm_loader` no longer runs under our kernel.
-- **Not done:** audio and sensors HALs, suspend, install to eMMC. The GPU (Mesa Panfrost, with a fallback to
-  SwiftShader) is in the boot 5 image, untested on hardware.
+    volume and power keys work; Wi-Fi lists networks (it has never connected: COMPAT #14). Since then, every
+    boot's kernel log and logcat are meant to be saved on the stick (partition `GBOS-LOGS`, readable from
+    ChromeOS), and `dlkm_loader` no longer runs under our kernel.
+  - **Attempt 5 (Dec 6 09:13, image of 08:33): the Mali GPU works** (Mesa Panfrost; "much smoother"). Battery,
+    charging through the hub's PD port and the power button work. Wi-Fi stays "Saved". **The logs were lost**:
+    the logger stopped right before making the boot folder (COMPAT #24). Boot 6 drops the GPU's CPU fallback
+    and makes the logger restart and report its steps.
+- **Not done:** audio and sensors HALs, suspend, install to eMMC, Wi-Fi connecting.
   SELinux is still permissive.
 
 ## Key findings
@@ -130,10 +134,10 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - `dlkm_loader` and the zram modprobe from `init.ranchu.rc` only for `androidboot.gbos.target=qemu`: they load
      the emulator kernel's modules, which fail under ours.
    - **GPU (Dec 6):** the kukui port's Mesa 25.3 Panfrost GLES driver (`/mnt/kukui/vendor`, from `sources.sh`) in
-     `/vendor/lib64/egl` and `libgallium_dri.so`. `gbos-gpu` picks it per boot through `persist.graphics.egl`
-     (`ro.hardware.egl` stays `angle`) and falls back to the CPU on its own; `gpu.txt` per boot, `gbos.cfg` and
-     `gpu-failed` on `GBOS-LOGS`. Default `auto` on the Duet, `off` under QEMU; `EXTRA_CMDLINE=androidboot.gbos.gpu=on`
-     forces it on (QEMU fallback tests). Details: FINDINGS, "GPU: Mesa Panfrost".
+     `/vendor/lib64/egl` and `libgallium_dri.so`. `ro.hardware.egl` comes only from the command line
+     (`androidboot.hardwareegl`): `mesa` on the Duet (`kernel/cmdline-duet.txt`), `angle` under QEMU (`run_qemu.sh`
+     swaps it; `EGL=mesa` keeps Mesa, and SurfaceFlinger then aborts: no Mali). Boot 5's per-boot selector and CPU
+     fallback were removed once the GPU worked. Details: FINDINGS, "GPU: Mesa Panfrost".
    - Real-hardware pieces, which are inert under QEMU:
      - The Ethernet feature, so EthernetService does DHCP.
      - Wi-Fi and Bluetooth firmware (the BT NVM under the name the DTS asks for), and our kernel's modules in
@@ -373,6 +377,14 @@ session. (No watcher on that folder, at the user's request.)
 A pre-boot briefing (goal, success and failure, tests, checklist, recovery; `COMPAT.md`, "Next boot") goes out in
 full, with the image's sha256 and how to reply.
 
+**Once a new feature works on the Duet, remove the old one it replaced** (the user, Dec 6, after boot 5's GPU:
+"once the new feature works, remove the old feature"). A fallback is scaffolding for the first test; keep only what
+another target really needs (QEMU has no Mali, so it renders with ANGLE: that's QEMU's renderer, not a fallback).
+
+**`gsh.py` hides kernel-log-looking lines:** it drops every output line that starts with `[   12.345]`, because the
+serial console mixes kernel messages into the command output. `dmesg | grep ...` through it prints nothing; strip
+the timestamp first (`sed 's/^\[ *\([0-9.]*\)\] /\1 s: /'`) or read a file the guest wrote.
+
 ## Iteration speed: proposals (Dec 6)
 
 Measured: vendor + repack + image take about 4 minutes on the build host. A QEMU first boot takes about 23 minutes.
@@ -383,7 +395,8 @@ product is 1.9 GB, system 1.0 GB.
 **Build, flash, test loop:**
 1. **`gbos.cfg` and hooks on the FAT partition** (gbOS86's `gbos.cfg` + `deploy_stick.sh` idea). Boot options,
    mixer routes, module options, props and small scripts change from ChromeOS's Files app with no reflash. Most
-   hardware experiments (audio routes, BT, sensors probing) fit this. Planned for boot 5.
+   hardware experiments (audio routes, BT, sensors probing) fit this. Boot 5 had `gbos.cfg` with one setting (the
+   GPU), removed with the GPU fallback in boot 6; bring it back when an experiment needs it.
 2. **Write only what changed: block deltas (next, after boot 5).** The image is now reproducible (fixed super
    size, mkfs ids, GPT GUIDs and FIT timestamp; see "Duet live USB" step 6), so two builds differ only in the MiB
    blocks that really changed: KERN-A and the parts of super holding a changed partition, plus super's LP

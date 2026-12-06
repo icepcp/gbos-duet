@@ -126,18 +126,17 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   newest 8 boots are kept. In each:
   - `kernel.txt`: the kernel log from power-on, including what scrolls past on the screen.
   - `logcat.txt`: Android's log. Older parts are in `logcat.txt.1` to `.8`.
-  - `info.txt`: kernel version, command line and board.
+  - `info.txt`: kernel version, command line and board; once Android has booted, the GPU it draws with (the
+    Mali through Mesa on the Duet, ANGLE on SwiftShader under QEMU).
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
-  - `gpu.txt`: whether this boot draws with the GPU or the CPU, and why. After a GPU fallback it has the reason,
-    the kernel's GPU lines and SurfaceFlinger's log.
-- **Settings and markers** next to the boot folders:
-  - `gbos.cfg`: settings read at every boot. Today one: `gpu`, as `auto` (the default: the Mali GPU, falling back
-    to the CPU if it fails), `on` (the GPU even after a failure) or `off` (the CPU). The file starts with
-    `#gpu=off`: delete the `#` to turn the GPU off.
-  - `gpu-failed`: written when the GPU failed. Later boots of the same image then draw with the CPU straight
-    away. A new image tries the GPU again; deleting the file does too.
+  - `net.txt`: Wi-Fi state and network addresses, rewritten every minute once Android has booted (while Wi-Fi is
+    being brought up; Wi-Fi logging is verbose for the same reason).
+- `next-boot.txt` next to the folders holds the next boot's number.
+- **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen
+  (`gbos-logsave: mounted ...`, `boot N ...`, `logging to ...`). If it dies, init starts it again later in the
+  boot, in a new folder whose `info.txt` says so. Boot 5 (Dec 6) lost its logs this way, before these changes.
 - **What can be missing:** the logs are written to the stick every 15 seconds, so after a hang or a power-off the
   last few seconds may be missing. A boot that dies before Android starts (a kernel panic) leaves no folder:
   the log script below reads that from memory instead.
@@ -146,10 +145,11 @@ Android's log only live in memory, so this is the copy you can read afterwards.
 
 ## If it doesn't come up
 
-**Black or frozen screen after the GPU update** (Dec 6 images on): if the screen stays black or frozen for more
-than about 3 minutes, hold power for 10 s, start ChromeOS, open **Files › GBOS-LOGS › gbos.cfg**, delete the `#`
-in front of `gpu=off`, save, and boot the stick again. It then draws with the CPU. Send that first boot's folder.
-From ChromeOS's console instead (VT2, stick in): `sudo sed -i 's/^#gpu=off/gpu=off/' /media/removable/GBOS-LOGS/gbos.cfg`.
+**Black or frozen screen** (the GPU, since boot 6 the only renderer on the Duet): if the console stays up or the
+screen stays black for more than about 10 minutes, restart from ChromeOS's console as below ("Android doesn't
+start"), run the log script, and send its archive along with the stick's newest boot folder. To get back to a
+working system, write the previous image again (boot 5's, archived as
+`build/out/archive/gbos-duet-usb-20261206-boot5.img.zst`).
 
 **"No bootable system found" (or similar) right after Ctrl+U:** the firmware didn't accept anything on the stick.
 1. Check the stick as in step 2: five partitions, starting with `KERN-A`. No partition table usually means the

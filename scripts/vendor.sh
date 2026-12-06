@@ -24,7 +24,6 @@ ro.vendor.hwcomposer.display_finder_mode=drm
 ro.hardware.vulkan=pastel
 ro.hardware.gralloc=minigbm
 debug.hwui.renderer=skiagl
-service.adb.tcp.port=5555
 debug.sf.nobootanimation=1
 EOF
 
@@ -99,7 +98,8 @@ echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
 
 # 7. Real hardware (Duet), harmless under QEMU. Kernel command line says which: androidboot.gbos.target=qemu|duet.
 #    - USB Ethernet: declare the feature so EthernetService runs DHCP on eth* (a USB-C hub's NIC carries adb
-#      while the Duet's only port holds the USB stick); adbd already listens on :5555 (step 1).
+#      while the Duet's only port holds the USB stick). adbd listens on :5555 only with androidboot.gbos.adbtcp=1,
+#      which only run_qemu.sh passes (gbos.rc below): on the Duet, network adb is off.
 #    - Wi-Fi: QCA6174 on SDIO. ath10k + cfg80211/mac80211 are modules of our kernel (kernel.sh), loaded once
 #      /vendor/firmware (set as firmware path in init.ranchu.rc early-init) is mounted. Firmware and the Duet's
 #      board data ("variant=LE_Krane", which the upstream krane DTS selects) come from linux-firmware (sources.sh).
@@ -158,6 +158,11 @@ on early-init
 
 # The Duet boots with loglevel=7 so that pstore's console record (and the panel) carry the whole kernel boot and
 # first-stage init. Once Android proper starts, warnings only: init and SELinux (permissive) would flood the console.
+# adb over TCP (:5555, no keys) only where run_qemu.sh asks for it (QEMU forwards it to the build host's loopback).
+# On the Duet it was a root shell for anyone on the same Wi-Fi (COMPAT.md #1); the build host can't reach it anyway.
+on early-init && property:ro.boot.gbos.adbtcp=1
+    setprop service.adb.tcp.port 5555
+
 on early-init && property:ro.boot.gbos.target=duet
     write /proc/sys/kernel/printk 4
     # Desktop window shadows are a GPU pass of ~24 ms on the Mali-G72: the 60 Hz panel would get every other frame
@@ -189,7 +194,7 @@ sudo tee $SV/bin/gbos-logsave.sh >/dev/null <<'EOF'
 # level 3 (so on the console too), and /dev/.gbos-logsave keeps the last step for a later start to report.
 P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave
 K() { echo "<$1>gbos-logsave: $2" > /dev/kmsg; }
-step() { echo "$*" > $ST; K 5 "$*"; }
+step() { echo "$*" > $ST; K 3 "$*"; }   # level 3: on the panel and in pstore's console record too
 run=$(( $(cat $ST.runs 2>/dev/null || echo 0) + 1 )); echo $run > $ST.runs
 [ $run = 1 ] || K 3 "start $run at $(cut -d' ' -f1 /proc/uptime) s: the previous start died after: $(cat $ST 2>/dev/null)"
 i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
