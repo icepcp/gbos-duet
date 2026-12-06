@@ -366,10 +366,9 @@ action goes to their Discord** with `scripts/notify.py <file>` (or stdin): it sp
 limit and turns mentions off. The webhook URL is a secret and stays out of the repo, which is public:
 `~/.config/gbos-duet/discord-webhook` (mode 600) on the build host, or `$GBOS_WEBHOOK`.
 
-Replies come back as files: the user copies boot folders from `GBOS-LOGS` (in ChromeOS:
-`/media/removable/GBOS-LOGS/boot-*`) and answers (`answers.txt`) with scp into `build/duet-logs/` on the build host.
-`scripts/wait_inbox.sh`, run in the background after a request, exits when something new has arrived and the copy
-has been quiet for 60 s, which wakes the session.
+The user replies in the Claude Code session. Logs come as files: they copy boot folders from `GBOS-LOGS` (in
+ChromeOS: `/media/removable/GBOS-LOGS/boot-*`) with scp into `build/duet-logs/` on the build host and say so in the
+session. (No watcher on that folder, at the user's request.)
 
 A pre-boot briefing (goal, success and failure, tests, checklist, recovery; `COMPAT.md`, "Next boot") goes out in
 full, with the image's sha256 and how to reply.

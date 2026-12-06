@@ -86,8 +86,8 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
 - `duet-logs.sh` runs **on the Duet**, in ChromeOS, after a failed USB boot. It collects pstore, crash reports,
   the firmware event log and the stick's own logs into Downloads, with a `summary.txt` to paste. See
   `docs/duet-usb.md`.
-- `notify.py` posts a message to the user's Discord (webhook URL kept outside the repo); `wait_inbox.sh` waits for
-  their reply files in `build/duet-logs/`. See handoff.md, "Working with the user".
+- `notify.py` posts a message to the user's Discord (webhook URL kept outside the repo). See handoff.md, "Working
+  with the user".
 - On the Duet, the image itself keeps each boot's kernel log and logcat on the stick's `GBOS-LOGS` partition
   (FAT32, readable from ChromeOS's Files app).
 
