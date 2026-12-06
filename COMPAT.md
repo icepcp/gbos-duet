@@ -87,7 +87,7 @@ list comes from boot 5's logs.
 | `FAT-fs (sda6): Volume was not properly unmounted` | **Expected** after a power-off | The kernel's own dirty flag; `fsck_msdos -p -f` repairs the volume before it's mounted. Shouldn't appear after a shutdown from the power menu: check on boot 5 |
 | `avc: denied ... tcontext=u:object_r:unlabeled:s0` (QEMU) | Open: feature #12 | Files on our rebuilt partitions without SELinux labels |
 | `prng_seeder: HWRNG not available within timeout, parking thread` (boot 5 photo) | Open (low) | The Duet has no `/dev/hwrng`: the krane DT has no RNG node, the firmware apparently doesn't offer SMCCC TRNG (to confirm in the logs), and the cr50 TPM (SPI, `google,cr50`) has no driver (`TCG_TPM` off). Processes still get entropy from the kernel (`getrandom`). Fix: `TCG_TIS_SPI_CR50` + `HW_RANDOM_TPM` (GetRandom only; ChromeOS's TPM data untouched) |
-| `init: Unable to set property 'ro.hardware.egl'/'vulkan'/'gralloc' ... already set` (boot 5 photo, QEMU too) | **Expected** | init already set them from the `androidboot.*` command line; `init.ranchu.rc` tries again with the same values |
+| `init: Unable to set property 'ro.hardware.egl'/'vulkan'/'gralloc' ... already set` (boot 5 photo, QEMU too) | **Expected** | `vendor/build.prop` (vendor.sh step 1) sets them before any `.rc` runs; `init.ranchu.rc` then tries again from the command line. That's how `ro.hardware.egl=angle` beat the command line until boot 6, which drops it from `build.prop`: boot 6's `kernel.txt` should still have the `vulkan` and `gralloc` lines but not the `egl` one |
 | `init.ranchu.rc` `setprop ... doesn't exist while expanding '${ro.boot.qemu.*}'`, `low_ram`, `checkjni`, `angle_feature_overrides` | **Expected** | Emulator-only command-line properties the Duet doesn't pass |
 | A ~100 s pause in the console after `keystore2 ... -67` on a first boot (boot 5 photo: 22 s → 120 s) | **Expected**, first boot only | The console shows only warnings by then; the time goes to compiling the boot image and apps (odrefresh, dexopt; ~18 min under QEMU) |
 | `BpfLoader-rs: Error when loading .../timeInState.bpf` and `.../dmabufIter.bpf: No such process` (boot 5, QEMU too) | Open (low) | Two optional BPF programs: per-app CPU time (battery stats) and dma-buf accounting. The kernel lacks what they attach to; check which config they need |
@@ -150,7 +150,8 @@ Unchanged: the kernel (its command line now says `hardwareegl=mesa`), Wi-Fi driv
    curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/duet-logs.sh | sudo bash
    scp -r /media/removable/GBOS-LOGS/boot-* ~/Downloads/gbos-logs-*.tar.gz <you>@<build-host>:gbos-duet/build/duet-logs/
    ```
-   Then tell me in the session, with your answers to the tests.
+   If the script says it saved somewhere other than `~/Downloads`, use that path for the `.tar.gz`. Then tell me in
+   the session, with your answers to the tests.
 
 **Recovery:**
 - **The console stays up, or the screen black, for more than about 10 minutes:** hold power for 10 s, start
