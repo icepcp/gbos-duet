@@ -69,6 +69,20 @@ futility vbutil_kernel --pack $W/kpart --version 1 --arch arm --vmlinuz $W/kerne
 futility vbutil_kernel --verify $W/kpart --signpubkey $DK/kernel_subkey.vbpubk >/dev/null
 KP=$(( ($(stat -c %s $W/kpart) >> 20) + 1 )); echo "kpart ${KP} MiB (FIT $(( $(stat -c %s $W/kernel.itb) >> 20 )) MiB)"
 [ $KP -le 64 ] || { echo "kpart too big for the 64 MiB KERN-A" >&2; exit 1; }
+# The way back from enforcing SELinux without a download of the whole image: the same kernel partition with
+# androidboot.selinux=permissive, as its own small file (build/out/kern-a-permissive.bin). Written over the stick's
+# KERN-A from ChromeOS (dd onto the stick's first partition), it boots this same build permissive and keeps the data;
+# duet-update.sh with the image puts the enforcing one back. Only built when the command line isn't permissive already.
+rm -f $O/kern-a-permissive.bin $O/kern-a-permissive.bin.sha256
+if ! grep -q 'androidboot.selinux=permissive' $W/cmdline; then
+  sed -E 's/ ?androidboot\.selinux=[a-z]+//; s/$/ androidboot.selinux=permissive/' $W/cmdline > $W/cmdline-permissive
+  [ "$(grep -o 'androidboot.selinux=[a-z]*' $W/cmdline-permissive)" = androidboot.selinux=permissive ] || exit 1
+  futility vbutil_kernel --pack $O/kern-a-permissive.bin --version 1 --arch arm --vmlinuz $W/kernel.itb \
+    --config $W/cmdline-permissive --bootloader $W/bootloader.bin --keyblock $DK/kernel.keyblock \
+    --signprivate $DK/kernel_data_key.vbprivk
+  futility vbutil_kernel --verify $O/kern-a-permissive.bin --signpubkey $DK/kernel_subkey.vbpubk >/dev/null
+  (cd $O && sha256sum kern-a-permissive.bin > kern-a-permissive.bin.sha256); echo "permissive KERN-A: $O/kern-a-permissive.bin"
+fi
 
 # 2. super, metadata
 args=(); for p in system system_ext product vendor system_dlkm; do args+=("$p=$B/parts/$p.img"); done

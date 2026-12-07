@@ -116,6 +116,20 @@ curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/due
 - Only forward: an older image over newer data isn't supported. If Googlebook doesn't come up after an update,
   a full write starts over (and wipes the data).
 
+**Back to permissive SELinux, without a new image.** When a build's kernel command line asks for enforcing SELinux,
+`build_usb.sh` also writes `build/out/kern-a-permissive.bin` (and its `.sha256`): the same signed kernel partition with
+`androidboot.selinux=permissive`, about 20 MB. If an enforcing build misbehaves, this boots the same build with
+SELinux only logging, and keeps the data. From VT2, with the file in Downloads and checked:
+
+```
+lsblk -o NAME,SIZE,TRAN,PARTLABEL /dev/sda      # sda1 must be the stick's KERN-A
+sudo dd if=$HOME/Downloads/kern-a-permissive.bin of=/dev/sda1 bs=1M conv=fsync
+```
+
+- It only replaces KERN-A's contents. depthcharge's boot priority lives in the partition table, which this doesn't
+  touch.
+- `duet-update.sh` with that build's image puts the enforcing kernel back.
+
 ## 3. Boot it
 
 1. Plug in the stick (and the hub), then power on.
@@ -153,6 +167,8 @@ Android's log only live in memory, so this is the copy you can read afterwards.
     Mali through Mesa on the Duet, ANGLE on SwiftShader under QEMU).
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
+  - `thermal.txt` (from boot 12's image): once a minute, each thermal zone's temperature, each CPU cluster's
+    speed, the cooling devices' states and the battery's temperature, for the whole session.
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
 - `next-boot.txt` next to the folders holds the next boot's number.
 - **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen

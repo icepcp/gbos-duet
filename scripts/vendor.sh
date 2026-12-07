@@ -371,9 +371,11 @@ idle() { for f in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]/disable; do [ 
 hal() { pgrep -f bluetooth-service >/dev/null && echo running || echo "not running"; }   # (its comm is cut to 15 chars)
 # The notification: posted by the shell user (Android drops a root caller's `cmd notification post` without a word;
 # QEMU, boot 11) for the user at the screen (-u). Googlebook keeps user 0 in the background and runs the desktop as
-# user 10, so boot 11's notification, posted for user 0, was never seen. Waits up to 2 minutes for that user.
+# user 10, so boot 11's notification, posted for user 0, was never seen. Waits up to 10 minutes for that user (boot 11
+# switched to it 2 s before gbos-bt finished; a first boot, with setup, takes longer). gbos-bt is a service of its
+# own, so the wait holds up nothing else; its result is in the properties above already.
 finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
-  u=0; i=0; while [ $i -lt 60 ]; do u=$(am get-current-user 2>/dev/null); [ -n "$u" ] && [ "$u" != 0 ] && break; i=$((i + 1)); sleep 2; done
+  u=0; i=0; while [ $i -lt 300 ]; do u=$(am get-current-user 2>/dev/null); [ -n "$u" ] && [ "$u" != 0 ] && break; i=$((i + 1)); sleep 2; done
   su 2000 cmd notification post -u ${u:-0} -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
 
 : > $OUT; chmod 644 $OUT
@@ -536,12 +538,13 @@ if ! grep -q " $M " /proc/mounts; then
   touch $ST.mounted
 fi
 step "mounted $(readlink -f $P) on $M"
-[ -s $M/README.txt ] || {
+{   # rewritten every boot, so it matches this build
   echo "Googlebook OS (gbos-duet) logs, one folder per boot: boot-<number>_<start time, UTC>. The newest 8 are kept."
   echo "  info.txt                  kernel version and command line, board; once booted, the GPU Android draws with"
   echo "  kernel.txt                the kernel log (dmesg) from power-on to the end of the boot"
   echo "  logcat.txt                Android's log (main, system, crash, events); older parts in logcat.txt.1 to .8"
   echo "  props-boot-completed.txt  Android's properties once it reports boot completed (missing: it never did)"
+  echo "  thermal.txt               once a minute: the thermal zones' temperatures, the CPU clusters' speeds, the battery's"
   echo "  pstore-previous-boot/     what the boot BEFORE this one left in RAM (pstore), if it ended in a warm reboot"
   echo "The last 15 seconds or so before a hang or a power-off may be missing. More: docs/duet-usb.md in the gbos-duet repo."
 } > $M/README.txt
@@ -573,6 +576,16 @@ dmesg -w > $D/kernel.txt 2>&1 &
     sens=$(dumpsys sensorservice 2>/dev/null | grep -E '\| *type: android\.sensor\.' | sed -E 's/^[^)]*\) *//; s/ *\|.*type: android\.sensor\.([a-z_.]*).*/ (\1)/' | sort -u | tr '\n' ';')
     echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [${sens:-none}]"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
+    # CPU power and heat (COMPAT #13): the kernel's thermal zones (type, temperature, trip points as type:°C, governor),
+    # its cooling devices (state/max), the CPU clusters (governor, range, number of speeds), and what the thermal HAL
+    # tells Android (the emulator's example HAL: its own numbers, not the Duet's)
+    echo "Thermal zones: $(for d in /sys/class/thermal/thermal_zone*; do printf '%s %s°C [' "$(cat $d/type)" $(( ($(cat $d/temp) + 500) / 1000 ))
+      for t in $d/trip_point_*_temp; do [ -e "$t" ] && printf '%s:%s ' "$(cat ${t%_temp}_type)" $(( $(cat $t) / 1000 )); done
+      printf '] %s; ' "$(cat $d/policy)"; done 2>/dev/null)"
+    echo "Cooling devices: $(for d in /sys/class/thermal/cooling_device*; do printf '%s %s/%s; ' "$(cat $d/type)" "$(cat $d/cur_state)" "$(cat $d/max_state)"; done 2>/dev/null)"
+    echo "CPU clusters: $(for d in /sys/devices/system/cpu/cpufreq/policy*; do printf '%s (CPUs %s) %s %s-%s MHz, %s speeds; ' ${d##*/} "$(cat $d/related_cpus)" \
+      "$(cat $d/scaling_governor)" $(( $(cat $d/scaling_min_freq) / 1000 )) $(( $(cat $d/scaling_max_freq) / 1000 )) $(wc -w < $d/scaling_available_frequencies); done 2>/dev/null)"
+    echo "Thermal HAL [$(getprop init.svc.vendor.thermal-example)]: $(dumpsys thermalservice 2>/dev/null | grep -E -A4 '^(Thermal Status|Current temperatures from HAL)' | tr -s ' \t\n' ' ' | cut -c1-600)"
     # SELinux (COMPAT #12): the labels sepolicy/ gives, as the device sees them; the wakeup sources' devices, which
     # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
     echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
@@ -584,6 +597,21 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Audit: $(dmesg | grep 'gbos-audit:' | sed 's/^\[[ 0-9.]*\] //' | tr '\n' ';') last kernel count: $(dmesg | grep -o 'audit_lost=[0-9]*' | tail -1)"
   } >> $D/info.txt
   ) &
+# CPU heat and speed over the session (COMPAT #13), in thermal.txt: once a minute, the uptime, each thermal zone's
+# temperature, each CPU cluster's speed, each cooling device's state and the battery's temperature. The header names
+# the columns. Shows whether, and when, the Duet throttles in real use.
+( z=$(ls -d /sys/class/thermal/thermal_zone* 2>/dev/null); c=$(ls -d /sys/class/thermal/cooling_device* 2>/dev/null)
+  f=$(ls -d /sys/devices/system/cpu/cpufreq/policy* 2>/dev/null); b=$(ls /sys/class/power_supply/*/temp 2>/dev/null | head -1)
+  { echo "Once a minute: uptime (s) | thermal zones (°C) | CPU clusters (MHz) | cooling devices (state) | battery (°C)"
+    echo "columns: | $(for d in $z; do printf '%s ' "$(cat $d/type)"; done)| $(for d in $f; do printf '%s ' ${d##*/}; done)| $(for d in $c; do printf '%s ' "$(cat $d/type)"; done)| ${b:-none}"
+  } > $D/thermal.txt
+  while :; do
+    l="$(up) |"; for d in $z; do l="$l $(( ($(cat $d/temp 2>/dev/null || echo 0) + 500) / 1000 ))"; done
+    l="$l |"; for d in $f; do l="$l $(( $(cat $d/scaling_cur_freq 2>/dev/null || echo 0) / 1000 ))"; done
+    l="$l |"; for d in $c; do l="$l $(cat $d/cur_state 2>/dev/null || echo -)"; done
+    [ -n "$b" ] && l="$l | $(( ($(cat $b 2>/dev/null || echo 0) + 5) / 10 ))"
+    echo "$l" >> $D/thermal.txt; sleep 60
+  done ) &
 # gbos-bt's tries can outlast boot (up to ~6 minutes): append them once it's done (or after 10 minutes)
 ( i=0; while [ "$(getprop vendor.gbos.bt.done)" != 1 ] && [ $i -lt 120 ]; do sleep 5; i=$((i + 1)); done
   { echo; echo "Bluetooth tries (gbos-bt; at $(up) s; done: [$(getprop vendor.gbos.bt.done)]):"

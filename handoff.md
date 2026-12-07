@@ -363,6 +363,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   online. Steps: (1) **done in boot 10:** `scripts/duet-update.sh`, a data-keeping stick update from ChromeOS's VT2 (also saves the user from redoing setup on
   every test image); (2) find how to discover newer recovery images; (3) later, KERN-A/KERN-B with depthcharge's
   own try/success flags, for updates from inside Googlebook with a fallback.
+- **The test stick may be wiped** (the user, Dec 7): data-keeping updates are a convenience for test boots, not a
+  rule. Use a full write when it tests more or keeps things simple: a new partition table, a fresh first boot, or
+  the first boot under a new SELinux mode (an update never runs first-boot code: encryption setup, setup wizard,
+  app installs).
 
 **QEMU follow-ups:**
 
@@ -389,9 +393,13 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   or block binder calls when there's none. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
-- [ ] The Cell Broadcast apps (no modem): the receiver crashes on boot, and under QEMU load their service ANR'd in
-  the network stack's process. That got the network stack killed, and system_server restarted ("Lost network
-  stack"; notes/FINDINGS.md, "SELinux" section). Remove them, or at least the service that runs in networkstack.
+- [ ] (Boot 13 sources, not yet built.) The Cell Broadcast apps are removed: no modem. On the Duet they had done no
+  harm (boot 11: no crash). Under QEMU load, though, their service ANR'd in the network stack's process, which got
+  the network stack killed and system_server restarted ("Lost network stack"; notes/FINDINGS.md, "SELinux" section).
+  QEMU check: the packages are gone, and networkstack and telephony stay quiet.
+- [ ] (Boot 13 sources, not yet built.) mica's repair-mode app is removed (COMPAT #29). Boot 11's only app crashes
+  were its boot receiver, on users 0 and 10, asking Dell's serviceability service for the VPD. QEMU check: no
+  system_server trouble from DesktopRepairModeService, and Settings opens.
 
 **Duet bring-up (live USB):**
 

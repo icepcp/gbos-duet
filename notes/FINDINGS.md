@@ -1303,6 +1303,30 @@ like the GPU's node, and `info.txt` shows its label. The `.8.auto` is a probe-ti
 kernel changes. crash_dump reading a crashing app's overlay files (`resource-cache`) is left alone: it only
 matters while something is already crashing.
 
+## Boot 12 checked under QEMU (Dec 7)
+
+A cold permissive boot of the boot 12 image (about 23 minutes to `boot_completed`), then a warm one after a
+vendor-only rebuild:
+- `bluetooth.core.le.vendor_capabilities.enabled` is `false`; the dead APCF property is gone.
+- The Bluetooth HAL never starts by itself: gbos-bt found no QCA UART (QEMU has none), so `service list` finishes
+  (308 services) instead of hanging on the HAL's only binder thread.
+- The mic's input profile, as AudioFlinger loaded it: PCM 16-bit, 48000 Hz, channel mask `0xc` (stereo). audioserver
+  ran without a restart; no crashes at all.
+- gbos-audit ran twice: at logd's start (limit 0, backlog 64 → 8192) and right after `logd-auditctl` set 5/s,
+  which it undid. 0 lost.
+- **The notification:** gbos-bt's own `finish()`, run by hand, posted for user 10 (`10|com.android.shell|2020|gbos-bt`
+  in `cmd notification list`). Under QEMU's load it took more than 2 s to appear. Boot 11 switched to user 10 two
+  seconds before gbos-bt finished; the wait for that user is now up to 10 minutes, for slower boots (a first boot).
+- **The HAL started late, as gbos-bt does on success:** the Bluetooth stack (user 10's `com.google.android.bluetooth`)
+  had started on its own and had been waiting for the HAL for 3 minutes, 106 times. 0.2 s after `start
+  vendor.bluetooth-default` it logged "HciHalImpl: AIDL backend available" and called `initialize`; the HAL went on
+  to wait for `hci0`. So the stack picks a late HAL up by itself. While the HAL is absent, the stack's
+  wait costs about 4 log lines a second (servicemanager tries `ctl.interface_start`, which init can't map): noise
+  only on a boot where Bluetooth never comes up.
+- **CPU heat (COMPAT #13):** the thermal HAL (`vendor.thermal-example`) reports a fixed "skin" 30.1 °C and "battery"
+  30.2 °C, as the AOSP example does; QEMU has no thermal zones or CPU speed controls to compare with. The Duet's
+  info.txt and `thermal.txt` will have the real ones.
+
 ## SELinux: our own policy, compiled at build time (Dec 7, COMPAT #12)
 
 Groundwork for running enforcing. Done on the build host and in QEMU, without the Duet.
