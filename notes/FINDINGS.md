@@ -1311,6 +1311,8 @@ Left alone, because each only refuses something nothing here needs:
 - `wpa_supplicant` calling `setgid`/`setuid` on itself (the emulator's own `.rc` runs it as root; it ignores the
   failure, as on any enforcing emulator);
 - system_server reading the touchscreen's stylus battery (no pen).
+- system_server running `/system/bin/trigger_perfetto` (a trace trigger). mica has the same label (`system_file`) and
+  no rule for it either, so a real Googlebook gets this denial too.
 
 Still open: `system_suspend` reads `/sys/class/wakeup/*/name`. Those need `sysfs_wakeup` labels per device, and the
 Duet's list of wakeup devices isn't known yet: boot 12's `info.txt` records it.
@@ -1344,7 +1346,7 @@ to 8192, so the next Duet boot lists every denial.
   and no property denials. The VPD HAL started on demand. Five of the newly named services registered (`desktop_net`,
   `desktop_diagnostics`, `desktop_data_migration`, the serviceability and setting-health services). Left:
   - lookups of 5 services that don't exist here;
-  - system_server running `/system/bin/trigger_perfetto` (a trace trigger);
+  - system_server running `/system/bin/trigger_perfetto` (as on mica: see above);
   - the two init writes listed above.
 
   Three more, `IDrmNetworkService`, `IVideoChatManager` and `ISnapshot`, were still not registered, now for a
@@ -1356,6 +1358,19 @@ to 8192, so the next Duet boot lists every denial.
   (`snapshot_collector`, `hdcp_provisioning`, the camera and audio HALs' effects) aren't on this system, so
   nothing visible changes; it removes a failure from every boot.
 
-  Trying that live failed: restarting servicemanager in a running guest (to make it reread a bind-mounted manifest
-  dir) put keystore2 and the suspend service into an abort loop, and system_server never came back. A manifest
+  Testing that live failed. servicemanager reads the manifests once, so I bind-mounted a manifest dir with the three
+  fragments and restarted servicemanager in the running guest. keystore2 and the suspend service then went into an
+  abort loop, and system_server never came back. Those two are the services whose own fragments sit in that dir,
+  so the fragments were suspect. The cold boot with them built in rules that out: keystore2 and the suspend service
+  registered normally, with no crashes. The restart itself is what the running system didn't survive. A manifest
   change needs a reboot.
+- **Run 4 (cold, with the VINTF fragments; about 23 minutes to `boot_completed`) booted fully.** 0 crashes.
+  `ISnapshot`, `IAqueduct`, `IVideoChatManager`, `IDrmNetworkService` and `desktop_net` are all registered.
+  `persist.vendor.desktop.diagnostics.record.enable` reads `true` (set from product's `build.prop`, which init
+  loads as itself). There's no "Vendor interface is incompatible", so the extra framework manifest entries don't
+  trip Android's build-consistency check. What's left:
+  - lookups of six services this system doesn't have: `IDrasSuspendControl`, `IDesktopPowerChargeControl`,
+    `ISuspendNotificationService`, `IDesktopHealth`, `IRadioFwdService`, and platform_app's `IWirelessCharger`;
+  - platform_app searching a user's data dir (`bug=b/306090533`, an AOSP-known denial);
+  - `trigger_perfetto`;
+  - init's two writes.
