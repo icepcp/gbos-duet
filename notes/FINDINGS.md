@@ -1246,7 +1246,8 @@ Neverallow checks stay on (no `-N`): a rule that breaks one fails the build. Tes
 - 1,157 denials in the kernel log, 92 distinct (domain, target, class) combinations; logcat has the same 92.
 - The kernel's `audit_lost` reached 814, all after 82 s. The kernel starts with no rate limit and a backlog of 64.
   At `sys.boot_completed`, logd.rc's `logd-auditctl` runs `auditctl -r ${persist.logd.audit.rate:-5}`, which
-  limits it to 5 a second. (Boot 10 reached `boot_completed` at about 82 s.) So the list up to the desktop is
+  limits it to 5 a second. Boot 10's kernel log shows the order: `logd-auditctl` ran at 82.31 s, and the first
+  "audit: rate limit exceeded" (audit_lost=1, rate 5, backlog 64) came at 82.85 s. So the list up to the desktop is
   complete, and the list for later is a lower bound.
 - Bluetooth never got past setup, so the Bluetooth stack's own denials are still unknown.
 

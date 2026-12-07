@@ -370,7 +370,18 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   `scripts/sepolicy.sh`), every staged file's label checked, boot 10's denials answered (notes/FINDINGS.md,
   "SELinux"). QEMU boots fully enforcing (Dec 7: no crashes, adb, all our settings applied; mica's system_server
   services and properties named; three VINTF fragments added). Next: a permissive Duet boot with the new policy and the audit limit lifted (`gbos-audit`). Then the
-  wakeup-source labels from its `info.txt`, then enforcing. Our scripts and the two mica HALs still run as `su`:
+  wakeup-source labels from its `info.txt`, then enforcing. Boot 12's briefing and checks:
+  - If the Duet's kernel rejects the new policy, init reboots before the boot animation. Recovery: the boot 11
+    image.
+  - `info.txt`'s labels line: the backlight, GPU `uevent` and IIO nodes are first tested there, since QEMU lacks
+    them. Each should show its new type, not plain `sysfs`.
+  - The sensor-hub genfscon path has probe-time numbers (`cros-ec-dev.2.auto`, `cros-ec-sensorhub.3.auto`).
+    Recheck it after any kernel config change.
+  - Look at `lost` in the first `gbos-audit` line. Nonzero means the 64-entry backlog overflowed before
+    `logd.ready`; then move the first trigger to `early-init`.
+  - Open question: in QEMU runs 3 and 4, `service list` hung after the first call. It's unclear whether that was
+    load or one of the newly registered services never answering. Test it on an idle warm boot, calling each
+    service's interface transaction with a timeout. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
 - [ ] Optional: the CellBroadcastReceiver crash on boot (no modem) is harmless, but could be removed.
