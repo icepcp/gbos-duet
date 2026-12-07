@@ -29,9 +29,12 @@ sudo rm -f $S/product/etc/init/init.qti.display.rc $S/product/bin/init.qti.displ
 # Cell Broadcast (emergency alerts from the cell network): the Duet has no modem, so its two apps never get a message.
 # Its service runs in the network stack's process, and when it hung once (an ANR under QEMU's CPU load) Android
 # killed that process, and system_server restarted with it ("Lost network stack"; notes/FINDINGS.md). The APEX holds
-# only the two apps, their permission lists and their feature flags: no classpath jars. Its resource overlay goes too.
-for f in system/system/apex/com.google.android.cellbroadcast.apex product/overlay/CellBroadcastReceiverResCommon_Sys.apk; do
-  [ -e $S/$f ] || { echo "graft: $f is gone: recheck the Cell Broadcast removal" >&2; exit 1; }; sudo rm -f $S/$f; done
+# only the two apps, their permission lists and their feature flags: no classpath jars. Its resource overlay goes too,
+# and AOSP's CellBroadcastLegacyApp (system priv-app), which only hands old settings over to the module (QEMU, Dec 7:
+# it was the one Cell Broadcast package left). Telephony then logs "no cell broadcast service found" twice at boot.
+for f in system/system/apex/com.google.android.cellbroadcast.apex product/overlay/CellBroadcastReceiverResCommon_Sys.apk \
+         system/system/priv-app/CellBroadcastLegacyApp; do
+  [ -e $S/$f ] || { echo "graft: $f is gone: recheck the Cell Broadcast removal" >&2; exit 1; }; sudo rm -rf $S/$f; done
 echo "== system_ext: swap AOSP shell for Googlebook shell"
 for a in SystemUI Launcher3QuickStep Settings GoogleSdkSetup; do sudo rm -rf $S/system_ext/priv-app/$a; done
 for a in SystemUITitan SettingsGoogle NexusLauncherRelease SetupWizardDesktopPrebuilt_cl3b ChromePrewarm FauResetPreferences \
@@ -86,6 +89,11 @@ on early-init && property:ro.boot.gbos.target=duet
     # this one (not in its libbluetooth_jni.so). This one skips the Android vendor capabilities query, so the stack
     # sends no vendor LE commands: no APCF, batch scan or multi-advertising offload. It filters scans itself.
     setprop bluetooth.core.le.vendor_capabilities.enabled false
+    # And no Microsoft HCI extension: mica's product build.prop (Google's desktop Bluetooth settings, made for Intel
+    # controllers) sets bluetooth.hci.msft_vendor_opcode=0xfc1e, so the stack sent MSFT commands the QCA6174 doesn't
+    # know and aborted on each timeout (boot 12: 15 of 22 stack starts). 0 makes the HAL report no MSFT opcode, and
+    # the stack skips the extension (AOSP msft.cc, hci_hal_android.cc).
+    setprop bluetooth.hci.msft_vendor_opcode 0
 
 # adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
 # unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).

@@ -115,8 +115,10 @@ int main(int argc, char **argv) {
     if ((conf = listed(OP_READ_INDEX_LIST)) >= 0 || (unconf = listed(OP_READ_UNCONF_INDEX_LIST)) >= 0) break;
     sleep(1);
   }
-  // Android's Bluetooth HAL opens hci0 only: say so if the controller came up under another index.
-  const char *note = (conf > 0 || unconf > 0) ? " (not hci0: Android won't use it)" : "";
+  // Android's Bluetooth HAL asks for hci0 and takes the lowest higher index when hci0 isn't listed (AOSP
+  // net_bluetooth_mgmt.cpp; boot 12: "hci interface 1 found"). Note another index: it means the old hci0 was still
+  // there when the re-probe registered the new one.
+  const char *note = (conf > 0 || unconf > 0) ? " (not hci0: the HAL takes it if hci0 is gone)" : "";
   if (conf >= 0) { printf("hci%d configured after %d s: nothing to do%s\n", conf, t, note); return 0; }
   if (unconf < 0) { printf("no controller after %d s\n", wait_s); return 0; }
 

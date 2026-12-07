@@ -168,7 +168,8 @@ Android's log only live in memory, so this is the copy you can read afterwards.
   - `props-boot-completed.txt`: Android's settings once it finished booting. If it's missing, Android never
     finished booting.
   - `thermal.txt` (from boot 12's image): once a minute, each thermal zone's temperature, each CPU cluster's
-    speed, the cooling devices' states and the battery's temperature, for the whole session.
+    speed, the cooling devices' states and the battery's temperature, for the whole session. From boot 13's image,
+    also the Bluetooth UART's error counters (`oe`: FIFO overruns, `fe`: framing errors).
   - `pstore-previous-boot/`: what the boot before this one left in memory, if it ended in a reboot.
 - `next-boot.txt` next to the folders holds the next boot's number.
 - **If the logger fails:** it reports each step in the kernel log, at a level that also shows on the screen

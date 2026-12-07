@@ -108,9 +108,10 @@
 ; already. Mesa's libdrm reads the GPU's uevent in sysfs; apps may read sysfs_gpu.
 (genfscon sysfs "/devices/platform/soc/13040000.gpu" (u object_r sysfs_gpu ((s0) (s0))))
 ; The display's DRM device (/dev/dri/card1, mediatek-drm) too: Mesa's loader reads its uevent when it lists DRM
-; devices (boot 11: Recorder's RenderThread). ".8.auto" is a number given at probe time, stable for one kernel
-; build: recheck it after a kernel config change (info.txt's labels line shows it).
-(genfscon sysfs "/devices/platform/soc/14000000.syscon/mediatek-drm.8.auto" (u object_r sysfs_gpu ((s0) (s0))))
+; devices (boot 11: Recorder's RenderThread). Its name ends in a number given at probe time that changes from boot
+; to boot with the same kernel (".8.auto" in boot 11, ".10.auto" in boot 12), so the label goes on the prefix:
+; genfscon matches a path by string prefix (security/selinux/ss/services.c, strncmp over the rule's length).
+(genfscon sysfs "/devices/platform/soc/14000000.syscon/mediatek-drm" (u object_r sysfs_gpu ((s0) (s0))))
 ; Mesa looks up "vendor.mesa.<option>" and minigbm "vendor.minigbm.debug" in every process that draws. Under
 ; the default "vendor." label only vendor processes may read them (vendor_property_contexts). As with the
 ; emulator's vendor_qemu_prop, every domain may read them; only vendor_init may set them.
@@ -177,12 +178,38 @@
 
 ; --- Sensors (accelerometer, gyroscope, light) --------------------------------------------------------------------
 ; The ChromeOS EC's sensor hub, as IIO devices. The device names are the same in every boot's kernel log so far
-; (boots 8 and 10: cros-ec-dev.2.auto, cros-ec-sensorhub.3.auto). /sys/bus/iio/devices is sysfs_iio_devices already.
+; (boots 8, 10 and 12: cros-ec-dev.2.auto, cros-ec-sensorhub.3.auto; the display's mediatek-drm number did change,
+; see above). /sys/bus/iio/devices is sysfs_iio_devices already. The SoC's ADC is an IIO device too, and the sensors
+; HAL reads every IIO device's name (boot 12: iio:device0, auxadc, was plain sysfs).
 (genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/cros-ec-dev.2.auto/cros-ec-sensorhub.3.auto" (u object_r sysfs_iio_devices ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11001000.auxadc/iio:device" (u object_r sysfs_iio_devices ((s0) (s0))))
 (allow hal_sensors_default iio_device_202604 (chr_file (ioctl read getattr lock map open watch watch_reads)))
 (allow hal_sensors_default sysfs_iio_devices (dir (ioctl read getattr lock open watch watch_reads search)))
 (allow hal_sensors_default sysfs_iio_devices (lnk_file (ioctl read getattr lock map open watch watch_reads)))
 (allow hal_sensors_default sysfs_iio_devices (file (ioctl read write getattr lock append map open watch watch_reads)))
+
+; --- Wakeup sources, USB-C, the pen's battery (boot 12's denials; types and readers are the platform's) -------------
+; system_suspend reads every wakeup source's files (/sys/class/wakeup/*: name, counts), and may only read
+; sysfs_wakeup. The platform labels the device-less ones (/devices/virtual/wakeup); these are the device-bound ones
+; boot 12 listed (info.txt, "Wakeup sources' devices"). A wakeup source is <device>/wakeup/wakeupN, or
+; <device>/wakeupN under a power supply. The RTC's alarm timer has a probe-time number: labelled by prefix (its
+; device has nothing else to read). The longest matching genfscon wins, so the battery's wakeup entry is
+; sysfs_wakeup inside a sysfs_batteryinfo directory.
+(genfscon sysfs "/devices/platform/soc/1000d000.pwrap/1000d000.pwrap:pmic/mt6358-rtc/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/1000d000.pwrap/1000d000.pwrap:pmic/mt6358-rtc/rtc/rtc0/alarmtimer." (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11007000.i2c/i2c-0/0-005d/0018:27C6:0E30.0001/power_supply/hid-0018:27C6:0E30.0001-battery/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/11012000.spi:cros-ec@0:cbas/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/11012000.spi:cros-ec@0:i2c-tunnel/i2c-12/12-000b/power_supply/sbs-12-000b/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/11012000.spi:cros-ec@0:keyboard-controller/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11201000.usb/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/soc/11201000.usb/11200000.usb/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/wifi-wakeup/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+; USB-C: the EC's extcon (cable state); system_server reads it (boot 12).
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/11012000.spi:cros-ec@0:extcon0/extcon" (u object_r sysfs_extcon ((s0) (s0))))
+; The touchscreen's pen battery (a HID power supply): system_server polls its status (boot 12: 98 denials logged).
+; ".0001": the touchscreen is the first HID device at every boot; Bluetooth keyboards come later.
+(genfscon sysfs "/devices/platform/soc/11007000.i2c/i2c-0/0-005d/0018:27C6:0E30.0001/power_supply" (u object_r sysfs_batteryinfo ((s0) (s0))))
 
 ; --- Kernel console level -----------------------------------------------------------------------------------------
 ; gbos.rc lowers the console log level at early-init (the Duet boots with loglevel=7 for the record). Plain

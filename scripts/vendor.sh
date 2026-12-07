@@ -231,6 +231,8 @@ on early-boot && property:ro.boot.gbos.target=duet
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos cfg80211 mac80211 ath10k_sdio
     # Bluetooth: QCA6174 on UART1 (serdev; needs 8250.nr_uarts on the command line). hci_uart brings bluetooth,
     # btqca and rfkill; btqca loads the rampatch and NVM from /vendor/firmware/qca when hci0 registers.
+    # First, the UART interrupt's CPU out of deep idle (gbos-bt.sh qos, below), so the boot's own setup has it too
+    exec u:r:su:s0 -- /vendor/bin/gbos-bt.sh qos
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
     # Watch the controller's first power-on; retry it at lower speeds if it fails; give it the VPD's address if
     # btqca leaves it unconfigured (gbos-bt.sh, below)
@@ -378,8 +380,25 @@ finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
   u=0; i=0; while [ $i -lt 300 ]; do u=$(am get-current-user 2>/dev/null); [ -n "$u" ] && [ "$u" != 0 ] && break; i=$((i + 1)); sleep 2; done
   su 2000 cmd notification post -u ${u:-0} -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
 
+# `gbos-bt.sh qos`, run by gbos.rc before hci_uart loads: CPU 0, which takes the Bluetooth UART's interrupt, may not use
+# an idle state that takes over 100 us to wake from (its cpu-sleep takes 200, cluster-sleep 400; WFI stays). Boot 12:
+# the first long reply after a setup lost bytes in 7 of 22 setups (a frame error 0.12 s after "setup completed", then
+# the Read Local Supported Commands timeout), and in boots 10-12 the boot's own setup did too. The RX FIFO (32 bytes,
+# interrupt at 16: ~53 us at 3 Mbaud) overflows if the CPU is still waking when a burst starts. This tests that idea:
+# info.txt shows whether CPU 0 really stopped entering those states (CPU 1, unlimited, for comparison). The GIC sends
+# the interrupt to CPU 0 by default; the main run pins it there too, once /proc/irq has it (the UART's first open, at
+# hci_uart's probe). The other CPUs keep their deep idle states. Results: vendor.gbos.bt.qos and info.txt.
+pin() { irq=$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -o 'irq:[0-9]*' | cut -d: -f2)
+  a="not yet requested"; [ -n "$irq" ] && [ -e /proc/irq/$irq ] && { echo 0 > /proc/irq/$irq/smp_affinity_list 2>/dev/null; a=$(cat /proc/irq/$irq/smp_affinity_list); }
+  echo "irq ${irq:-none} on CPUs [$a]"; }
+if [ "$1" = qos ]; then
+  q=failed; echo 100 > /sys/devices/system/cpu/cpu0/power/pm_qos_resume_latency_us 2>/dev/null && q=$(cat /sys/devices/system/cpu/cpu0/power/pm_qos_resume_latency_us)
+  setprop vendor.gbos.bt.qos "CPU 0 wake-up limit [$q] us"
+  exit 0
+fi
 : > $OUT; chmod 644 $OUT
 dev=$(ls -d /sys/bus/serial/devices/serial*-* 2>/dev/null | head -1); dev=${dev##*/}
+setprop vendor.gbos.bt.qos "$(getprop vendor.gbos.bt.qos); $(pin)"
 if [ ! -d $DRV ] || [ -z "$dev" ] || [ ! -e $P ]; then
   log "no QCA Bluetooth UART here (driver: $([ -d $DRV ] && echo yes || echo no), device: ${dev:-none}, speed parameter: $([ -e $P ] && echo yes || echo no))"
   setprop vendor.gbos.bt "no QCA Bluetooth UART"; setprop vendor.gbos.bt.done 1; exit 0
@@ -417,7 +436,8 @@ for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
   if [ "$res" = works ]; then
     start vendor.bluetooth-default   # disabled until now: see the HAL's rc, below
     log "try $try ($what): works after ${t} s: $r. UART before [$u0] after [$u1]; Bluetooth HAL started"
-    finish "works: try $try, $what" "Bluetooth is ready (try $try, $what). You can turn it on now."
+    setprop vendor.gbos.bt.qos "$(getprop vendor.gbos.bt.qos); at the end, $(pin)"
+    finish "works: try $try, $what" "Bluetooth's chip is up (try $try, $what). Turn Bluetooth on to test it."
     exit 0
   fi
   log "try $try ($what): ${res:-nothing} after ${t} s. UART before [$u0] after [$u1]; Bluetooth HAL $(hal)"
@@ -525,6 +545,9 @@ umask 022   # files 644, folders 755: ChromeOS's Files app reads them as chronos
 K() { echo "<$1>gbos-logsave: $2" > /dev/kmsg; }
 step() { echo "$*" > $ST; K 3 "$*"; }
 up() { cut -d' ' -f1 /proc/uptime; }
+# Times each idle state was entered, for CPU 0 and CPU 1: "cpu0 WFI 1234, cpu-sleep 0, ...; cpu1 ..." (COMPAT #5)
+idlecount() { for c in 0 1; do printf 'cpu%s ' $c; for d in /sys/devices/system/cpu/cpu$c/cpuidle/state*; do [ -e $d ] || continue
+  printf '%s %s, ' "$(cat $d/name)" "$(cat $d/usage)"; done; printf '; '; done; }
 run=$(( $(cat $ST.runs 2>/dev/null || echo 0) + 1 )); echo $run > $ST.runs
 [ $run = 1 ] || step "start $run at $(up) s: the previous start died after: $(cat $ST 2>/dev/null)"
 i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
@@ -571,27 +594,30 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
-    echo "Bluetooth (gbos-bt): [$(getprop vendor.gbos.bt)] (its tries: "Bluetooth tries" in this file)"
+    echo "Bluetooth (gbos-bt): [$(getprop vendor.gbos.bt)] (its tries: "Bluetooth tries" in this file); UART interrupt: [$(getprop vendor.gbos.bt.qos)]"
+    echo "CPU idle states entered so far (CPU 0 has the 100 us wake-up limit, CPU 1 doesn't): $(idlecount)"
     echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,2 /proc/asound/pcm 2>/dev/null | tr -s ' ' | tr '\n' ';')"
     sens=$(dumpsys sensorservice 2>/dev/null | grep -E '\| *type: android\.sensor\.' | sed -E 's/^[^)]*\) *//; s/ *\|.*type: android\.sensor\.([a-z_.]*).*/ (\1)/' | sort -u | tr '\n' ';')
     echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [${sens:-none}]"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
     # CPU power and heat (COMPAT #13): the kernel's thermal zones (type, temperature, trip points as type:°C, governor),
     # its cooling devices (state/max), the CPU clusters (governor, range, number of speeds), and what the thermal HAL
-    # tells Android (the emulator's example HAL: its own numbers, not the Duet's)
-    echo "Thermal zones: $(for d in /sys/class/thermal/thermal_zone*; do printf '%s %s°C [' "$(cat $d/type)" $(( ($(cat $d/temp) + 500) / 1000 ))
+    # tells Android (the emulator's example HAL: its own numbers, not the Duet's). (`[ -e ]`: with none, as under QEMU,
+    # the pattern stays unexpanded; boot 12 printed one empty entry there)
+    echo "Thermal zones: $(for d in /sys/class/thermal/thermal_zone*; do [ -e $d ] || continue; printf '%s %s°C [' "$(cat $d/type)" $(( ($(cat $d/temp) + 500) / 1000 ))
       for t in $d/trip_point_*_temp; do [ -e "$t" ] && printf '%s:%s ' "$(cat ${t%_temp}_type)" $(( $(cat $t) / 1000 )); done
       printf '] %s; ' "$(cat $d/policy)"; done 2>/dev/null)"
-    echo "Cooling devices: $(for d in /sys/class/thermal/cooling_device*; do printf '%s %s/%s; ' "$(cat $d/type)" "$(cat $d/cur_state)" "$(cat $d/max_state)"; done 2>/dev/null)"
-    echo "CPU clusters: $(for d in /sys/devices/system/cpu/cpufreq/policy*; do printf '%s (CPUs %s) %s %s-%s MHz, %s speeds; ' ${d##*/} "$(cat $d/related_cpus)" \
+    echo "Cooling devices: $(for d in /sys/class/thermal/cooling_device*; do [ -e $d ] || continue; printf '%s %s/%s; ' "$(cat $d/type)" "$(cat $d/cur_state)" "$(cat $d/max_state)"; done 2>/dev/null)"
+    echo "CPU clusters: $(for d in /sys/devices/system/cpu/cpufreq/policy*; do [ -e $d ] || continue; printf '%s (CPUs %s) %s %s-%s MHz, %s speeds; ' ${d##*/} "$(cat $d/related_cpus)" \
       "$(cat $d/scaling_governor)" $(( $(cat $d/scaling_min_freq) / 1000 )) $(( $(cat $d/scaling_max_freq) / 1000 )) $(wc -w < $d/scaling_available_frequencies); done 2>/dev/null)"
     echo "Thermal HAL [$(getprop init.svc.vendor.thermal-example)]: $(dumpsys thermalservice 2>/dev/null | grep -E -A4 '^(Thermal Status|Current temperatures from HAL)' | tr -s ' \t\n' ' ' | cut -c1-600)"
     # SELinux (COMPAT #12): the labels sepolicy/ gives, as the device sees them; the wakeup sources' devices, which
     # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
     echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
       /dev/block/by-name/userdata /sys/class/backlight/*/brightness /sys/devices/platform/soc/13040000.gpu/uevent \
-      /sys/devices/platform/soc/14000000.syscon/mediatek-drm.8.auto/uevent \
-      /sys/bus/iio/devices/iio:device*/name /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 \
+      /sys/devices/platform/soc/14000000.syscon/mediatek-drm.*/uevent \
+      /sys/bus/iio/devices/iio:device*/name /sys/class/wakeup/*/name /sys/class/extcon/*/state \
+      /sys/class/power_supply/*/status /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 \
       | awk '/^ls: /{sub(/:$/, "", $2); print "missing", $2; next} {print $1, $NF}' | tr '\n' ';')"
     echo "Wakeup sources' devices: $(for w in /sys/class/wakeup/*; do readlink -f $w; done 2>/dev/null | sed 's#^/sys##; s#/wakeup/wakeup[0-9]*$##' | sort -u | tr '\n' ' ')"
     echo "Audit: $(dmesg | grep 'gbos-audit:' | sed 's/^\[[ 0-9.]*\] //' | tr '\n' ';') last kernel count: $(dmesg | grep -o 'audit_lost=[0-9]*' | tail -1)"
@@ -602,7 +628,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
 # the columns. Shows whether, and when, the Duet throttles in real use.
 ( z=$(ls -d /sys/class/thermal/thermal_zone* 2>/dev/null); c=$(ls -d /sys/class/thermal/cooling_device* 2>/dev/null)
   f=$(ls -d /sys/devices/system/cpu/cpufreq/policy* 2>/dev/null); b=$(ls /sys/class/power_supply/*/temp 2>/dev/null | head -1)
-  { echo "Once a minute: uptime (s) | thermal zones (°C) | CPU clusters (MHz) | cooling devices (state) | battery (°C)"
+  { echo "Once a minute: uptime (s) | thermal zones (°C) | CPU clusters (MHz) | cooling devices (state) | battery (°C) | Bluetooth UART errors (oe: overruns, fe: framing; since its last open)"
     echo "columns: | $(for d in $z; do printf '%s ' "$(cat $d/type)"; done)| $(for d in $f; do printf '%s ' ${d##*/}; done)| $(for d in $c; do printf '%s ' "$(cat $d/type)"; done)| ${b:-none}"
   } > $D/thermal.txt
   while :; do
@@ -610,13 +636,15 @@ dmesg -w > $D/kernel.txt 2>&1 &
     l="$l |"; for d in $f; do l="$l $(( $(cat $d/scaling_cur_freq 2>/dev/null || echo 0) / 1000 ))"; done
     l="$l |"; for d in $c; do l="$l $(cat $d/cur_state 2>/dev/null || echo -)"; done
     [ -n "$b" ] && l="$l | $(( ($(cat $b 2>/dev/null || echo 0) + 5) / 10 ))"
+    l="$l | $(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(oe|fe|brk):[0-9]+' | tr '\n' ' ')"
     echo "$l" >> $D/thermal.txt; sleep 60
   done ) &
 # gbos-bt's tries can outlast boot (up to ~6 minutes): append them once it's done (or after 10 minutes)
 ( i=0; while [ "$(getprop vendor.gbos.bt.done)" != 1 ] && [ $i -lt 120 ]; do sleep 5; i=$((i + 1)); done
   { echo; echo "Bluetooth tries (gbos-bt; at $(up) s; done: [$(getprop vendor.gbos.bt.done)]):"
     cat /dev/gbos-bt.txt 2>/dev/null || echo "(no /dev/gbos-bt.txt)"
-    echo "Bluetooth UART now: [$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null)]"
+    echo "Bluetooth UART now: [$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null)]; its interrupts per CPU: [$(grep -E 'ttyS1|11003000' /proc/interrupts | tr -s ' ')]"
+    echo "CPU idle states entered so far: $(idlecount)"
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }

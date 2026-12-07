@@ -290,7 +290,9 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | SELinux | vendor_init (vendor `.rc`, vendor `build.prop`) may not set system properties or hold wake locks; permissive only logs it | Such settings go in system_ext's `gbos-system.rc` (`graft.sh`) |
 | SELinux | init rejects a vendor `.rc` property trigger that vendor_init may not read ("unexported property trigger"; permissive only logs a `user_avc` from init). `ro.boot.*` and `vendor.*` are always allowed | Triggers on system properties such as `init.svc.<platform service>` go in system_ext's `gbos-system.rc` |
 | SELinux | Permissive mode logs one denial per (domain, target type, class): boot 10 showed 1 of mica's 9 unnamed system_server services | Judge permissive denial lists as kinds, not objects. Name a service or property group from mica's contexts, not from the log; test under `SELINUX=enforcing` in QEMU |
+| SELinux | sysfs paths with a probe-time number (`mediatek-drm.8.auto` in boot 11, `.10.auto` in boot 12, same kernel) change from boot to boot, so a genfscon with the number misses | genfscon matches by string prefix (longest rule wins): end the rule before the number (`.../mediatek-drm`). Check every new label in info.txt's labels line |
 | Users | Googlebook runs the desktop as user 10; user 0 is a headless system user. `cmd notification post` as the shell posts for user 0, unseen (boot 11) | `su 2000 cmd notification post -u <user> ...` with `am get-current-user`; user 10's shell uid is refused |
+| Bluetooth | mica's product `build.prop` carries Google's desktop Bluetooth settings, made for Intel controllers (`device/google/desktop/bluey/bluetooth.prop`): the Microsoft HCI extension (opcode 0xfc1e). The QCA6174 doesn't know it, and the stack aborts on each timeout (boot 12) | Override in `gbos-system.rc`'s Duet early-init (`bluetooth.hci.msft_vendor_opcode 0`): early-init setprops beat build.prop. Check that block's other settings against the stack's real property names before trusting them (the A2DP offload ones there are read by nothing) |
 | Bluetooth | Googlebook's Bluetooth APEX dropped `bluetooth.le.disable_apcf_extended_features` (the kukui/trogdor fix for the QCA6174A's APCF reply) | `bluetooth.core.le.vendor_capabilities.enabled=false` (`gbos-system.rc`). Check a stack property's name in its `libbluetooth_jni.so` before relying on it |
 | Audio | The emulator's HAL opens the PCM with the app's channel count and doesn't convert; the Duet's mic PCM takes only stereo | The audio policy's input profile lists only what the device takes (stereo, 48 kHz); AudioFlinger converts |
 | VINTF | servicemanager refuses a VINTF-stable service no manifest declares ("Could not find ... in the VINTF manifest"); it checks SELinux first, so a denial hides it | System-side services: mica's fragment into `system/etc/vintf/manifest` (`graft.sh`). Test with a reboot. Restarting servicemanager in a running guest left keystore2 and the suspend service abort-looping (Dec 7; the same fragments boot cleanly) |
@@ -376,28 +378,31 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [ ] SELinux (COMPAT #12): enforcing on the Duet. Done Dec 7: policy compiled at build time (`sepolicy/`,
   `scripts/sepolicy.sh`), every staged file's label checked, boot 10's denials answered (notes/FINDINGS.md,
   "SELinux"). QEMU boots fully enforcing (Dec 7: no crashes, adb, all our settings applied; mica's system_server
-  services and properties named; three VINTF fragments added). Next: a permissive Duet boot with the new policy and the audit limit lifted (`gbos-audit`). Then the
-  wakeup-source labels from its `info.txt`, then enforcing. Boot 12's briefing and checks:
-  - If the Duet's kernel rejects the new policy, init reboots before the boot animation. Recovery: the boot 11
-    image.
-  - `info.txt`'s labels line: the backlight, GPU `uevent` and IIO nodes are first tested there, since QEMU lacks
-    them. Each should show its new type, not plain `sysfs`.
-  - The sensor-hub genfscon path has probe-time numbers (`cros-ec-dev.2.auto`, `cros-ec-sensorhub.3.auto`).
-    Recheck it after any kernel config change.
-  - Look at `lost` in the first `gbos-audit` line. Nonzero means the 64-entry backlog overflowed before
-    `logd.ready`; then move the first trigger to `early-init`.
-  - `service list` hanging in QEMU: answered. The cause is the Bluetooth HAL, spinning in `initialize` with no
-    controller on its only binder thread. It's not one of mica's newly named services (notes/FINDINGS.md, Bluetooth
-    boot 10, "The busy loop's mechanism").
+  services and properties named; three VINTF fragments added). Boot 12 (Duet, permissive, Dec 7): the new policy
+  loaded; 1385 denial lines (notes/FINDINGS.md, "Boot 12 on the Duet"). Its labels line showed the DRM label's path
+  wrong: the `mediatek-drm.N.auto` number changes from boot to boot (8, then 10). Boot 13's policy labels it by
+  prefix, plus the wakeup sources, the EC's extcon, the pen battery and the ADC; info.txt's labels line now covers
+  those too. **Boot 13 stays permissive** (Bluetooth's full path hasn't run yet; its denials come first). **Boot 14:
+  enforcing, as a full write.** Before it:
+  - Boot 13's labels line: every path should show its new type, none plain `sysfs`. The sensor hub kept its numbers
+    in boots 8, 10, 11 and 12 (`cros-ec-dev.2.auto`, `cros-ec-sensorhub.3.auto`); recheck it each boot anyway.
+  - Decide `vendor.desktop.snapshot_collector.*` (mica's system_ext label for its `snapshotservice` domain, which our
+    policy lacks: a vendor type `priv_app` may set, or nothing), wpa_supplicant's `user root` (AOSP's rc runs it as
+    `wifi` with NET_ADMIN and NET_RAW), and the remaining kinds in FINDINGS' list.
+  - Look at `lost` in the first `gbos-audit` line (boot 12: check it).
+  - The permissive kpart (`kern-a-permissive.bin`) is the way back.
 - [x] Bluetooth HAL: started only once gbos-bt.sh has a working controller (boot 12 image), so it can't spin a core
   or block binder calls when there's none. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
-- [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
-- [ ] (Boot 13 sources, not yet built.) The Cell Broadcast apps are removed: no modem. On the Duet they had done no
+- [ ] Optional: copy the mica-only system apps GameControlsInputProcessorService and Protips. Not IppPrintService:
+  three of the 22 libraries it needs (`libqpdf`, `libcupsfilters`, `libusb`) use ARMv8.1 atomics; build those for
+  ARMv8.0 first (notes/FINDINGS.md, "Printing"). Network printing goes through AOSP's BuiltInPrintService, already
+  in the image (untested).
+- [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
   harm (boot 11: no crash). Under QEMU load, though, their service ANR'd in the network stack's process, which got
   the network stack killed and system_server restarted ("Lost network stack"; notes/FINDINGS.md, "SELinux" section).
   QEMU check: the packages are gone, and networkstack and telephony stay quiet.
-- [ ] (Boot 13 sources, not yet built.) mica's repair-mode app is removed (COMPAT #29). Boot 11's only app crashes
+- [ ] (Boot 13 image.) mica's repair-mode app is removed (boot 12: it crashed twice more) (COMPAT #29). Boot 11's only app crashes
   were its boot receiver, on users 0 and 10, asking Dell's serviceability service for the VPD. QEMU check: no
   system_server trouble from DesktopRepairModeService, and Settings opens.
 
@@ -421,12 +426,14 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   the SDIO firmware download timed out during the first-boot disk writes (kukui port); unbind/bind
   `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
 - [ ] Bluetooth: boot 10 (Duet) loads the NVM and completes setup, then the first long reply (Read Local Supported
-  Commands, ~71 bytes) never arrives whole and `hci0` never comes up (FINDINGS, "Boot 10 on the Duet"). Boot 11 measures
-  and tries speeds on the Duet (`gbos-bt`). The HAL busy-waits at ~98% of a core while Bluetooth is on and `hci0` is
-  missing.
+  Commands, ~71 bytes) never arrives whole and `hci0` never comes up (FINDINGS, "Boot 10 on the Duet"). Boot 11: a
+  re-probe at 3 Mbaud works (`gbos-bt`). Boot 12: the HAL starts once the chip is up and the stack takes it, then
+  aborts 22 times: 15 on mica's Microsoft HCI extension setting (boot 13: off), 7 on lost bytes. Boot 13 tests
+  whether CPU 0's deep idle states cause the loss (FINDINGS, "Boot 12 on the Duet": how to read the result). Then
+  pairing and the keyboard.
 - [x] Chrome on the Mali (boot 9: no Vulkan) and brightness (boot 9: backlight chown): both work (the user, boot 9).
 - [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
-- [ ] Audio: the speaker works (boot 10). The microphone is far too quiet: the DMIC has no codec gain and the
+- [x] Audio: the speaker works (boot 10); the mic works in Chrome (boot 11) and Google Recorder (boot 12). It was far too quiet: the DMIC has no codec gain and the
   emulator HAL adds none (boot 11: a kernel capture gain, ×16 like the kukui port). The emulator policy's FM tuner and
   telephony inputs show up as a phantom "external microphone" (boot 11: removed).
 - [x] Sensors: auto-rotate and adaptive brightness work (boot 10): the emulator's multihal with the kukui port's IIO

@@ -1507,3 +1507,108 @@ reason to remove the Cell Broadcast apps (handoff's optional item).
   - platform_app searching a user's data dir (`bug=b/306090533`, an AOSP-known denial);
   - `trigger_perfetto`;
   - init's two writes.
+
+## Boot 12 on the Duet: Recorder records; Bluetooth's stack starts, then aborts (Dec 7)
+
+The user: "bluetooth still doesnt work. recorder app works now". Logs: `build/duet-logs/boot12-20261208` (the stick's
+`boot-00003`, Dec 7 17:55; `boot-00002` is boot 11's).
+
+**Recorder (COMPAT #3).** Fixed: with the mic's input declared stereo-only, AudioFlinger opens it in stereo and
+converts for Recorder's mono stream.
+
+**Bluetooth (COMPAT #5): how far it got.**
+- Try 1 (the boot's own power-on, 3 Mbaud) failed: frame errors from the firmware download on, and FIFO overruns
+  (`oe:608`), most during the 192 KB controller dump that follows a timeout.
+- Try 2 (a re-probe at 3 Mbaud) worked. The controller registered as `hci1` (the old `hci0` was still there when the
+  re-probe registered the new one). Android's HAL asks for hci0 and takes the lowest higher index when hci0 isn't
+  listed (AOSP `net_bluetooth_mgmt.cpp`): it logged "hci interface 1 found". gbos-btaddr's note "(not hci0:
+  Android won't use it)" was wrong; boot 13's says the HAL takes it.
+- gbos-bt then started the HAL (`start vendor.bluetooth-default`), and the stack, waiting since boot, picked it up
+  0.4 s later. The notification was posted for user 10, the desktop's (event log, 01:58:31 logcat time).
+- **The stack then set the chip up 22 times, and aborted each time**, until BluetoothManagerService gave up. Each
+  abort is the stack's `abort_after_time_out` on an HCI command timeout, 7 s after the command:
+  - **15 on `MSFT_OPCODE_INTEL` (0xfc1e)**, the Microsoft HCI extension. Mica's product `build.prop` has a block "from
+    device/google/desktop/bluey/bluetooth.prop" (Google's desktop Bluetooth settings, for Intel controllers):
+    `bluetooth.core.le.use_msft_hci_ext=true`, `bluetooth.hci.msft_vendor_opcode=64542` (0xfc1e). The QCA6174 doesn't
+    know that vendor opcode. In AOSP, `hci_hal_android.cc`'s `getMsftOpcode()` returns the sysprop
+    `Hci::msft_vendor_opcode()` (`bluetooth.hci.msft_vendor_opcode`, in this stack's `libbluetooth_jni.so`), and
+    `msft.cc` skips the extension when it's 0. Fix (boot 13): `gbos-system.rc` sets it to 0 on the Duet at early-init,
+    which overrides build.prop (proven by boot 12's `vendor_capabilities.enabled=false`). `use_msft_hci_ext` isn't in
+    this stack's native library or the Bluetooth app's dex.
+  - **7 on Read Local Supported Commands (0x1002)**, the first command with a long reply (71 bytes): the reply lost
+    bytes. Each of those 7 setups has a "Frame reassembly failed (-84)" 0.12 s after "QCA setup on UART is
+    completed", and the 15 others have none there. Every setup also has 1–2 frame errors during the firmware download,
+    which btqca survives. The kernel logged ~15 lines in the 2 s around each command, the same around good and bad
+    ones: no log burst to blame.
+- The last setup (418 s) failed in the firmware download itself ("Failed to send TLV segment (-4)").
+
+**A2DP offload.** Mica's build.prop also sets `bluetooth.a2dp_offload.supported=true` and `.disabled=false`. Nothing
+in our image reads those bare names: the stack (`libbluetooth_jni.so`) and the audio policy
+(`libaudiopolicycomponents.so`, `libaudiopolicyenginedefault.so`) read `ro.bluetooth.a2dp_offload.supported` and
+`persist.bluetooth.a2dp_offload.disabled`, both unset. So A2DP offload is off already, which the emulator's
+software-only Bluetooth audio provider needs. No change.
+
+**The lost bytes: what's known, and boot 13's test.**
+- ChromeOS runs this link the same way: its kernels' `mt8183.dtsi` (chromeos-5.10, 6.1, 6.6) have no UART DMA
+  (`apdma`), and ChromeOS 6.6's `&uart1` node (pins, the wakeup interrupt, the Bluetooth child, `firmware-name`) is
+  identical to ACK 6.12's. 8250_mtk.c is identical between 6.12 and 6.18. RTS/CTS is wired (GPIO 47/46 muxed to
+  URTS1/UCTS1) and enabled in hardware (EFR).
+- The 8250 core sees an ST16650V2: a 32-byte FIFO, interrupt at 16 bytes. At 3 Mbaud that leaves ~53 µs to start
+  emptying it. The CPUs' idle states: `cpu-sleep` (exit 200 µs) and `cluster-sleep` (exit 400 µs). The GIC sends the
+  UART's interrupt to CPU 0 by default.
+- **Boot 13's test:** `gbos-bt.sh qos`, before hci_uart loads, sets CPU 0's `pm_qos_resume_latency_us` to 100: the
+  cpuidle governors (menu, teo) then never pick a state that takes longer to wake from, so CPU 0 stays in WFI. The
+  main run pins the interrupt to CPU 0 once `/proc/irq` has it (the UART's first open, at hci_uart's probe).
+  info.txt records the result (`vendor.gbos.bt.qos`), each idle state's entry count for CPU 0 and for CPU 1 (no
+  limit, the control), and the interrupt's per-CPU counts; `thermal.txt` adds the UART's error counters each minute.
+- **How to read boot 13:**
+  - With the limit confirmed active (CPU 0's deep states not entered after it was set), a frame error ~0.1 s after
+    "setup completed" followed by a 0x1002 timeout means it isn't idle latency. Next suspect: flow control or the
+    chip's UART after the NVM is applied (auto-RTS not holding the chip, or the chip ignoring CTS).
+  - No such errors and the stack staying up: latency it was. Then keep the limit, at the cost of CPU 0's deep idle
+    (small next to the screen; suspend is off anyway).
+  - With MSFT gone there will be fewer setups to sample: a failure leaves its own signature either way.
+- gbos-bt's notification now says the chip is up and asks the user to turn Bluetooth on, instead of "ready":
+  in boot 12, "ready" came before Android's stack had touched the chip.
+
+**CPU heat (COMPAT #13).** `thermal.txt`, first 6 minutes: four zones (cpu-thermal, tboard1, tboard2, the battery).
+cpu-thermal 40–63 °C (passive trip 68 °C), the boards 29–40 °C, battery 30–32 °C. Both clusters ran up to 1989 MHz;
+every cooling device stayed at 0: no throttling. A longer session is needed for a verdict.
+
+**Crashes.** Besides Bluetooth: mica's repair-mode app, twice (`BootCompletedReceiver`), removed in boot 13.
+
+**SELinux (COMPAT #12).** 1385 denial lines (each appears in the kernel log and logcat; a permissive boot logs each
+kind once, so these are samples). Fixed in boot 13's policy:
+- The display's DRM device: boot 11 named it `mediatek-drm.8.auto`, boot 12 `mediatek-drm.10.auto` (same kernel):
+  the number is given at probe time. genfscon matches by string prefix (`security/selinux/ss/services.c`:
+  `strncmp` over the rule's length; the longest rule wins), so the label now goes on `.../mediatek-drm`.
+  info.txt's probe globs it.
+- Wakeup sources: the device-bound ones info.txt listed (PMIC RTC and its alarm timer, the EC and its children,
+  both batteries, USB, `wifi-wakeup`) as `sysfs_wakeup` (system_suspend reads them).
+- The EC's extcon (USB-C) as `sysfs_extcon`; the pen battery (the touchscreen's HID power supply; system_server polls
+  its `status`, 98 denials) as `sysfs_batteryinfo`; the ADC's IIO device as `sysfs_iio_devices` (the sensors HAL
+  reads every IIO device's name).
+- The platform's policy lets each of those readers read those types (`sesearch` on our compiled policy).
+
+Open, for the enforcing boot:
+- `vendor.desktop.snapshot_collector.*`: mica labels it in its system_ext policy (which we don't ship; our
+  system_ext policy is the emulator's), for its `snapshotservice` domain; here the app is a plain `priv_app`, so its
+  sets and apps' reads hit `vendor_default_prop`.
+- wpa_supplicant's `setuid`/`setgid`: the emulator's rc runs it as `user root`; AOSP's runs it as `wifi`.
+- Lookups of services only real Googlebooks have (`IDesktopPowerChargeControl`, `IGoogleBattery`,
+  `IWirelessCharger`), platform_app reading `bluetooth_finder_prop`, init's debugfs writes, `native_app_zygote` setting
+  `zygote.zygote_next.server_ready`: to sort into harmless and not.
+
+## Printing: mica's print service needs ARMv8.1 (Dec 7, COMPAT #31)
+
+COMPAT #31 had it wrong. Mica's print service is `IppPrintService` in **system**/app (not system_ext), and mica has no
+AOSP `BuiltInPrintService`. Ours, the emulator's system, has `BuiltInPrintService` (AOSP's "Default Print Service":
+IPP Everywhere and Mopria printers on the network), `PrintSpooler` and `GooglePrintRecommendationService`. So
+network printing should work already: untested.
+
+`IppPrintService` (51 MB, platform-signed) loads two JNI libraries from `/system/lib64`, `libippusb_bridge_jni.so`
+(IPP over USB) and `liblegacy_print_jni.so` (older printers through PPDs and CUPS filters). With their dependencies,
+22 libraries ours lacks. The 33 shared ones differ by hash but export the same symbols (the Rust dylibs' mangled
+hashes included: same crate versions and toolchain), so they would link. But three of the 22 use LSE atomics without
+the outline-atomics guard (`isa_realhits.sh`): `libqpdf.so` 4499, `libcupsfilters.so` 459, `libusb.so` 15. The Duet's
+cores are ARMv8.0: SIGILL. So copying it needs those three built for ARMv8.0 first.
