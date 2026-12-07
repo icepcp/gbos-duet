@@ -398,6 +398,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   three of the 22 libraries it needs (`libqpdf`, `libcupsfilters`, `libusb`) use ARMv8.1 atomics; build those for
   ARMv8.0 first (notes/FINDINGS.md, "Printing"). Network printing goes through AOSP's BuiltInPrintService, already
   in the image (untested).
+- [ ] **Boot 13 image (Dec 7 18:31; sent to the user):** `build/out/archive/gbos-duet-usb-20261207-boot13.img.zst`,
+  sha256 `c7f36913…63e2a526`, sources at `3dfe2cf`, briefing `build/out/briefing-boot13.md`. Its cold QEMU check was
+  still booting when the session wrapped up: check `vendor.gbos.bt.qos` ("CPU 0 wake-up limit [100] us"),
+  `bluetooth.hci.msft_vendor_opcode` 0, no crashes, the packages below gone, and info.txt's new lines.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
   harm (boot 11: no crash). Under QEMU load, though, their service ANR'd in the network stack's process, which got
   the network stack killed and system_server restarted ("Lost network stack"; notes/FINDINGS.md, "SELinux" section).
