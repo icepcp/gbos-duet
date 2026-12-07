@@ -198,7 +198,7 @@ sudo mkdir -p $SV/firmware/qca
 sudo cp ~/gbos-duet/dl/fw/qca/rampatch_00440302.bin $SV/firmware/qca/
 sudo cp ~/gbos-duet/dl/fw/qca/nvm_00440302_i2s_eu.bin $SV/firmware/qca/
 echo "/dev/rfkill               0660   bluetooth  bluetooth" | sudo tee -a $SV/etc/ueventd.rc >/dev/null
-#    (bluetooth.le.disable_apcf_extended_features=1 is set on the system side: graft.sh, gbos-system.rc)
+#    (bluetooth.core.le.vendor_capabilities.enabled=false, on the system side: graft.sh, gbos-system.rc)
 KM=$(ls -d ~/gbos-duet/kernel/out/modules/lib/modules/* 2>/dev/null | head -1)
 if [ -n "$KM" ]; then   # flat copy of our kernel's modules + a modules.dep with bare names, for modprobe -d
   sudo mkdir -p $SV/lib/modules/gbos
@@ -308,7 +308,7 @@ log "card [$card] after ${i}s: $ok of 6 routes set${bad:+, failed:$bad}; recordi
 setprop vendor.gbos.audio "card $card, routes $ok/6${bad:+ failed$bad}, mic $mic, gain $gain"
 EOF
 sudo chmod 755 $SV/bin/gbos-audio.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-audio.sh
-# Audio inputs that don't exist (COMPAT #30). The emulator's primary audio policy declares an FM tuner and telephony
+# Audio inputs that don't exist (COMPAT #30), and the mic's real format. The emulator's primary audio policy declares an FM tuner and telephony
 # RX/TX as attached devices; apps offered them as an "external microphone", and the emulator HAL answers any input
 # but the built-in mic with a generated tone ("unsupported device ..., creating a tone source"): the loud noise of
 # boot 10. Neither exists on the Duet (or under QEMU): their devices, mix ports and routes go. Fails the build if the
@@ -330,6 +330,14 @@ for port in ('telephony_tx', 'telephony_rx', 'fm_tuner'):
     assert n == 1, port
 for word in ('Telephony', 'telephony', 'FM Tuner', 'fm_tuner'):
     assert word not in s, word
+# The mic's PCM (pcmC0D5c, Capture_3) opens in stereo only. The emulator's HAL opens the device with the stream's
+# own channel count and has no conversion, so a mono stream (Google Recorder: 1 channel, 48 kHz) failed
+# ("pcm_open failed for nChannels=1 ... cannot set hw params: Invalid argument") and recorded silence (boots 10, 11).
+# Chrome records in stereo and worked. Declaring only what the device takes makes AudioFlinger open it that way
+# and convert for each app.
+old = 'samplingRates="8000 11025 16000 32000 44100 48000"\n                     channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>'
+assert s.count(old) == 1, 'primary input profile'
+s = s.replace(old, 'samplingRates="48000"\n                     channelMasks="AUDIO_CHANNEL_IN_STEREO"/>')
 open(p, 'w').write(s)
 PY
 # Bluetooth (COMPAT #5): gbos-bt.sh, started once hci_uart is loaded, while the kernel's first power-on of the
@@ -361,9 +369,12 @@ log() { /system/bin/log -t gbos-bt -p i "$*"; echo "gbos-bt: $*" > /dev/kmsg; ec
 uart() { grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(tx|rx|fe|pe|brk|oe|bo):[0-9]+' | tr '\n' ' '; }
 idle() { for f in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]/disable; do [ -e $f ] && echo $1 > $f; done; }
 hal() { pgrep -f bluetooth-service >/dev/null && echo running || echo "not running"; }   # (its comm is cut to 15 chars)
-# (posted as the shell user: Android drops a root caller's `cmd notification post` without a word; QEMU, boot 11)
+# The notification: posted by the shell user (Android drops a root caller's `cmd notification post` without a word;
+# QEMU, boot 11) for the user at the screen (-u). Googlebook keeps user 0 in the background and runs the desktop as
+# user 10, so boot 11's notification, posted for user 0, was never seen. Waits up to 2 minutes for that user.
 finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
-  su 2000 cmd notification post -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
+  u=0; i=0; while [ $i -lt 60 ]; do u=$(am get-current-user 2>/dev/null); [ -n "$u" ] && [ "$u" != 0 ] && break; i=$((i + 1)); sleep 2; done
+  su 2000 cmd notification post -u ${u:-0} -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
 
 : > $OUT; chmod 644 $OUT
 dev=$(ls -d /sys/bus/serial/devices/serial*-* 2>/dev/null | head -1); dev=${dev##*/}
@@ -402,7 +413,8 @@ for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
   done
   u1=$(uart)
   if [ "$res" = works ]; then
-    log "try $try ($what): works after ${t} s: $r. UART before [$u0] after [$u1]; Bluetooth HAL $(hal)"
+    start vendor.bluetooth-default   # disabled until now: see the HAL's rc, below
+    log "try $try ($what): works after ${t} s: $r. UART before [$u0] after [$u1]; Bluetooth HAL started"
     finish "works: try $try, $what" "Bluetooth is ready (try $try, $what). You can turn it on now."
     exit 0
   fi
@@ -415,6 +427,15 @@ log "all $try tries failed; UART interrupts: $(grep -E 'ttyS1|11003000' /proc/in
 finish "all $try tries failed" "Bluetooth didn't come up after $try tries at four speeds. Please send the logs."
 EOF
 sudo chmod 755 $SV/bin/gbos-bt.sh
+# The Bluetooth HAL (the emulator's android.hardware.bluetooth-service.default) starts only when gbos-bt.sh has a
+# working controller. With no controller, its initialize() asks the kernel for the controller list again the moment
+# each answer says "none": a busy loop that took a core on the Duet (boot 10) and, on its only binder thread, blocked
+# every other call to it (QEMU: `service list`, dumpsys; notes/FINDINGS.md). Without the HAL, the Bluetooth stack
+# waits for it, and costs nothing (QEMU, Dec 7). Its rc keeps no `interface` line, so servicemanager can't start it
+# on demand either.
+f=$SV/etc/init/bluetooth-service-default.rc
+sudo sed -i '/^    class hal$/a\    disabled' $f
+[ "$(sudo grep -c '^    disabled$' $f)" = 1 ] && ! sudo grep -q '^    interface ' $f || { echo "$f: unexpected contents" >&2; exit 1; }
 for f in gbos-btaddr gbos-bt.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
@@ -556,6 +577,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
     echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
       /dev/block/by-name/userdata /sys/class/backlight/*/brightness /sys/devices/platform/soc/13040000.gpu/uevent \
+      /sys/devices/platform/soc/14000000.syscon/mediatek-drm.8.auto/uevent \
       /sys/bus/iio/devices/iio:device*/name /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 \
       | awk '/^ls: /{sub(/:$/, "", $2); print "missing", $2; next} {print $1, $NF}' | tr '\n' ';')"
     echo "Wakeup sources' devices: $(for w in /sys/class/wakeup/*; do readlink -f $w; done 2>/dev/null | sed 's#^/sys##; s#/wakeup/wakeup[0-9]*$##' | sort -u | tr '\n' ' ')"

@@ -68,9 +68,12 @@ on early-init && property:ro.boot.gbos.target=duet
     # Desktop window shadows are a GPU pass of ~24 ms on the Mali-G72: the 60 Hz panel would get every other frame
     # (the kukui port's measurement; it turns them off the same way).
     setprop persist.wm.debug.desktop_use_window_shadows false
-    # The QCA6174A answers the APCF vendor query (LE_ADV_FILTER) with a truncated opcode and the Bluetooth stack
-    # aborts (the kukui LineageOS port; trogdor's sets it too)
-    setprop bluetooth.le.disable_apcf_extended_features 1
+    # The QCA6174A (ROME) answers the APCF vendor command (LE_ADV_FILTER, 0xfd57) with a truncated opcode (0x0157),
+    # and the Bluetooth stack aborts ("Waiting for LE_ADV_FILTER(0xfd57), got Unknown OpCode(0x0157)": 7 of boot 11's
+    # 8 stack crashes). The older stacks' switch, bluetooth.le.disable_apcf_extended_features, no longer exists in
+    # this one (not in its libbluetooth_jni.so). This one skips the Android vendor capabilities query, so the stack
+    # sends no vendor LE commands: no APCF, batch scan or multi-advertising offload. It filters scans itself.
+    setprop bluetooth.core.le.vendor_capabilities.enabled false
 
 # adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
 # unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).

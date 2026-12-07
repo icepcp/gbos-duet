@@ -290,6 +290,9 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | SELinux | vendor_init (vendor `.rc`, vendor `build.prop`) may not set system properties or hold wake locks; permissive only logs it | Such settings go in system_ext's `gbos-system.rc` (`graft.sh`) |
 | SELinux | init rejects a vendor `.rc` property trigger that vendor_init may not read ("unexported property trigger"; permissive only logs a `user_avc` from init). `ro.boot.*` and `vendor.*` are always allowed | Triggers on system properties such as `init.svc.<platform service>` go in system_ext's `gbos-system.rc` |
 | SELinux | Permissive mode logs one denial per (domain, target type, class): boot 10 showed 1 of mica's 9 unnamed system_server services | Judge permissive denial lists as kinds, not objects. Name a service or property group from mica's contexts, not from the log; test under `SELINUX=enforcing` in QEMU |
+| Users | Googlebook runs the desktop as user 10; user 0 is a headless system user. `cmd notification post` as the shell posts for user 0, unseen (boot 11) | `su 2000 cmd notification post -u <user> ...` with `am get-current-user`; user 10's shell uid is refused |
+| Bluetooth | Googlebook's Bluetooth APEX dropped `bluetooth.le.disable_apcf_extended_features` (the kukui/trogdor fix for the QCA6174A's APCF reply) | `bluetooth.core.le.vendor_capabilities.enabled=false` (`gbos-system.rc`). Check a stack property's name in its `libbluetooth_jni.so` before relying on it |
+| Audio | The emulator's HAL opens the PCM with the app's channel count and doesn't convert; the Duet's mic PCM takes only stereo | The audio policy's input profile lists only what the device takes (stereo, 48 kHz); AudioFlinger converts |
 | VINTF | servicemanager refuses a VINTF-stable service no manifest declares ("Could not find ... in the VINTF manifest"); it checks SELinux first, so a denial hides it | System-side services: mica's fragment into `system/etc/vintf/manifest` (`graft.sh`). Test with a reboot. Restarting servicemanager in a running guest left keystore2 and the suspend service abort-looping (Dec 7; the same fragments boot cleanly) |
 | Preopt | Mica's oat/vdex is cortex-a55 code (LSE) | Drop all preopt; ART recompiles on first boot (slow under TCG) |
 | Rust | Mica and emulator Rust dylibs differ in bytes but export identical symbols (same toolchain, different `-mcpu`) | Add only the dylibs the emulator lacks; never overwrite the emulator's. Check with `symcheck.py` |
@@ -382,9 +385,8 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   - `service list` hanging in QEMU: answered. The cause is the Bluetooth HAL, spinning in `initialize` with no
     controller on its only binder thread. It's not one of mica's newly named services (notes/FINDINGS.md, Bluetooth
     boot 10, "The busy loop's mechanism").
-- [ ] Bluetooth HAL: start it only once gbos-bt.sh has a working controller, so it can't spin a core or block binder
-  calls when there's none. Decide after boot 11's Bluetooth results. Test first in QEMU how the stack behaves with
-  the HAL absent. Our scripts and the two mica HALs still run as `su`:
+- [x] Bluetooth HAL: started only once gbos-bt.sh has a working controller (boot 12 image), so it can't spin a core
+  or block binder calls when there's none. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
 - [ ] The Cell Broadcast apps (no modem): the receiver crashes on boot, and under QEMU load their service ANR'd in

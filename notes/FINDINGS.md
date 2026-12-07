@@ -1156,8 +1156,8 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
     spinning. So `service list`, `dumpsys` and bug reports hang when they reach `IBluetoothHci/default` (and
     `IHciProxy/default`). That was the `service list` hang in the QEMU enforcing runs. A check of every registered
     service with a timeout found only those two hung; mica's newly named services answer at once.
-  - Proposed fix, after boot 11's results: start the HAL only once gbos-bt.sh has a working controller, instead of
-    at boot. Then no controller means no HAL, rather than a HAL spinning a core.
+  - The fix (boot 12 image): the HAL starts only once gbos-bt.sh has a working controller, instead of at boot. Then
+    no controller means no HAL, rather than a HAL spinning a core.
   - **The stack with the HAL absent (QEMU, Dec 7).** With Bluetooth on, I stopped the HAL (`stop
     vendor.bluetooth-default`) and watched for 2 minutes:
     - The stack (`bluetooth` domain) waited in `waitForService` ("Waited one second for ...IBluetoothHci/default").
@@ -1242,6 +1242,66 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
 - **`gsh.py` hides kernel-log lines.** It drops every output line that starts with a kernel timestamp (to filter
   console messages interleaving with the output), so `dmesg | grep ...` looks empty through it. Prefix the lines
   (`| sed "s/^/> /"`).
+
+## Boot 11 on the Duet: mic louder, no phantom mic; Bluetooth's link works, its stack doesn't (Dec 7)
+
+The user's report: the mic is "much better" (recorded in Chrome on a test site), the phantom mic is gone, and the
+speaker works. Google Recorder still records silence. Bluetooth was off at boot and stayed off; no "Bluetooth ready"
+notification came within 9 minutes. Logs: `build/duet-logs/boot11-20261208` (git-ignored).
+
+**Bluetooth: the link.** Try 1, the kernel's own power-on at 3 Mbaud, failed as in boot 10: the long reply to Read
+Local Supported Commands never arrived whole, and it was a timeout. New: the UART's counters show an overrun
+(`oe:1`). A byte was lost because the FIFO wasn't emptied in time, at ~17 s into boot, when the CPUs are busiest.
+That points at interrupt latency, not the speed or flow control. Try 2, a re-probe at the same 3 Mbaud at 58 s,
+worked. After it, the link carried everything: the Bluetooth stack set the chip up 8 more times, and every time
+setup and the long replies came through. So the re-probe is the workaround, and 3 Mbaud stays.
+
+**Bluetooth: the stack.** BluetoothManagerService started the stack at ~70 s on its own: Nearby asked for BLE, with
+Bluetooth off. The stack crashed 8 times, then the service stopped retrying ("Reached maximum retry to restart
+Bluetooth"):
+- once during try 1: "Done waiting for debug information after HCI timeout (READ_LOCAL_SUPPORTED_COMMANDS)";
+- 7 times: "handle_command_response: Waiting for LE_ADV_FILTER(0xfd57), got Unknown OpCode(0x0157)". The QCA6174A
+  (ROME) answers the APCF vendor command with its opcode cut to the OCF.
+
+That is the quirk the kukui LineageOS port and trogdor's handle with `bluetooth.le.disable_apcf_extended_features`.
+We set it (it read 1 at boot completed), and it did nothing. This stack, Googlebook's `com.google.android.bt` APEX,
+no longer has that property: the string isn't in its `libbluetooth_jni.so`. AOSP main's `le_scanning_manager.cc`
+sends `LeAdvFilterReadExtendedFeatures` whenever the controller's vendor capabilities claim filtering. What it does
+have is `bluetooth.core.le.vendor_capabilities.enabled` (`controller.cc`, default true; in the library, and labeled
+`bluetooth_config_prop`, which the stack reads). Set to false, the stack skips the vendor capabilities query, so it
+treats every Android vendor LE command as unsupported: APCF, batch scan, multi-advertising, energy info. Scans are
+then filtered in software, and advertising uses one standard set. For a Bluetooth 4.2 chip on a tablet, that costs
+some wakeups during scans and nothing a user would see. Boot 12 sets it (`gbos-system.rc`).
+
+The other route would be patching `hci_qca` to restore the opcode in that event. That keeps the hardware filter, but
+whether the chip's APCF answers are otherwise right is unknown. It's kept for later, if scanning ever costs too much.
+
+**Bluetooth: the notification.** gbos-bt posted "Bluetooth is ready" at 00:20:59, a minute into the boot. The event
+log shows it was for user 0. Googlebook runs the desktop as user 10 (headless system user), so it was never seen.
+`cmd notification post` has a `-u <user>` flag. Posted as the shell uid with `-u 10`, it reaches user 10 (QEMU:
+`cmd notification list` shows `10|com.android.shell|...|gbos-bt`). Posting from user 10's shell uid (1002000) is
+refused: "permission denied". gbos-bt now waits for the current user to be someone other than 0, then posts for that user.
+
+**The Bluetooth HAL** now starts only once gbos-bt has a working controller (the busy loop above). In boot 11 the
+stack started 11 s after try 2 had worked, so nothing changes when Bluetooth comes up. When it doesn't, there's no
+HAL to spin.
+
+**Recorder's silence.** Both Recorder recordings (00:22:57 and 00:32:39) reached the audio HAL. The HAL then
+logged `pcm_open failed for nChannels=1 sampleRateHz=48000 period_count=4 period_size=384 isOut=0 with cannot set
+hw params: Invalid argument`, and boot 10's two Recorder tries failed the same way. Recorder records mono. The
+mic's PCM (device 5, UL3, linked as device 0) takes only stereo. The emulator's HAL opens the PCM with the stream's
+own channel count and has no conversion, so the stream had no device and delivered silence. Chrome records in
+stereo, which is why it worked. The audio policy offered mono and 6 sample rates for the "primary input" mix port.
+Boot 12 offers only stereo at 48 kHz, the format the device takes. AudioFlinger then opens that and converts for
+each app: the usual way to describe a fixed-format input.
+
+**SELinux (boot 11's denials against the new policy).** Compared with boot 10, boot 11 had 32 new kinds of denial:
+apps opening `/dev/dri`, mapping Mesa's libraries and `libui.so`, reading Mesa's properties, searching the
+unlabeled `/system/framework`. The new labels and rules cover them all, except one new node: Mesa's loader reads the
+display DRM device's uevent (`/sys/devices/platform/soc/14000000.syscon/mediatek-drm.8.auto`). It's now `sysfs_gpu`,
+like the GPU's node, and `info.txt` shows its label. The `.8.auto` is a probe-time number, so recheck it after
+kernel changes. crash_dump reading a crashing app's overlay files (`resource-cache`) is left alone: it only
+matters while something is already crashing.
 
 ## SELinux: our own policy, compiled at build time (Dec 7, COMPAT #12)
 

@@ -107,6 +107,10 @@
 ; /dev/dri/* become gpu_device (vendor_file_contexts); apps, SurfaceFlinger and the graphics HALs may use that
 ; already. Mesa's libdrm reads the GPU's uevent in sysfs; apps may read sysfs_gpu.
 (genfscon sysfs "/devices/platform/soc/13040000.gpu" (u object_r sysfs_gpu ((s0) (s0))))
+; The display's DRM device (/dev/dri/card1, mediatek-drm) too: Mesa's loader reads its uevent when it lists DRM
+; devices (boot 11: Recorder's RenderThread). ".8.auto" is a number given at probe time, stable for one kernel
+; build: recheck it after a kernel config change (info.txt's labels line shows it).
+(genfscon sysfs "/devices/platform/soc/14000000.syscon/mediatek-drm.8.auto" (u object_r sysfs_gpu ((s0) (s0))))
 ; Mesa looks up "vendor.mesa.<option>" and minigbm "vendor.minigbm.debug" in every process that draws. Under
 ; the default "vendor." label only vendor processes may read them (vendor_property_contexts). As with the
 ; emulator's vendor_qemu_prop, every domain may read them; only vendor_init may set them.
