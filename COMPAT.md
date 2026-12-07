@@ -203,8 +203,8 @@ after boot 9's results, this one (items 6 and 7); the earlier ones are removed f
 throughout, so the update results below hold. Auto-rotate is off by default (`accelerometer_rotation` 0, QEMU), so
 an unverified axis map can't turn the screen by itself: the briefing turns it on as a test. Briefing:
 `build/out/briefing-boot10.md`. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
-download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547388f9…/scripts/duet-update.sh`, full
-hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
+download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547/scripts/duet-update.sh`: GitHub resolves the
+short hash, same sha256 as the commit's file, checked Dec 7; the full hash was too long to type) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
 
 **Planned contents:**
 1. **adb closed on the Duet** (#1).
