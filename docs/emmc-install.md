@@ -10,7 +10,7 @@ Everything below runs in ChromeOS's console (VT2) now. Each needs a replacement 
 
 | Today (ChromeOS VT2) | After the install |
 | --- | --- |
-| Writing sticks with `dd` | The user's Windows PC (tool to be confirmed with the user) |
+| Writing sticks with `dd` | The user's Windows PC, with Rufus 4.7+ (it takes `.img.zst`) |
 | Getting images onto the Duet (`scp` into ChromeOS) | Downloaded on Windows, written to a stick there |
 | `duet-update.sh` (update, keep data) | The installer stick's **Update** mode |
 | Reading GBOS-LOGS (ext4) and uploading the logs | The installer stick's **Copy logs** mode, onto a partition Windows reads |
@@ -88,13 +88,21 @@ separate step, with the kukui port's suspend fixes.
 
 ## Order
 
-The install gets a boot of its own: not the first enforcing boot, not SVS. Before it, the user backs up anything
-they need from ChromeOS, and checks they have a stick for a ChromeOS recovery image (made when needed).
+The install gets a boot of its own: not the first enforcing boot, not SVS. The user has nothing in ChromeOS to back up
+and has two sticks (Dec 7).
 
-## Open questions for the user
+## Settled with the user (Dec 7)
 
-- Which Windows tool writes their sticks (Rufus, balenaEtcher, or Chromebook Recovery Utility)? That decides the
-  image format: none of them is known to take `.zst`.
+- **Windows tool: Rufus, 4.7 or newer** (the user had no preference). Rufus writes raw disk images and, since 4.7,
+  unpacks `.zst` on the fly, so the same `.img.zst` files work from Windows: no second format. Rufus doesn't read
+  back what it wrote, so the installer checks its payload's sha256 before it writes the eMMC.
+  balenaEtcher would verify, but isn't documented to take `.zst`.
+- **Two sticks:** one for the installer, one for test images. A ChromeOS recovery stick is made only if needed,
+  over either one (Chromebook Recovery Utility).
+- **Nothing in ChromeOS to back up.**
+
+## Open
+
 - Optional, later: GBB flags to skip the developer screen's 30 s wait. That needs write protection off (battery
   disconnect on krane), so it's their call.
 - Windows offers to format the ext4 partitions on any of these sticks: always Cancel.
