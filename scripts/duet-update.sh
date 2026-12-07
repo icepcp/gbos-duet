@@ -16,30 +16,32 @@ IMG=${1:-}; DEV=${2:-/dev/sda}
 [ -n "$IMG" ] || die "usage: duet-update.sh <gbos-duet-usb.img.zst> [/dev/sdX]"
 [ "$(id -u)" = 0 ] || die "run it with sudo"
 [ -f "$IMG" ] || die "no file $IMG"
-for t in zstd dd od cmp sha256sum lsblk head; do command -v $t >/dev/null || die "missing tool: $t"; done
+# Only tools ChromeOS is known to have (duet-logs.sh and the dd steps ran there): no cmp, stat or mktemp.
+for t in zstd dd od sha256sum lsblk head wc tr; do command -v $t >/dev/null || die "missing tool: $t"; done
 case "$DEV" in /dev/mmcblk*|/dev/nvme*) die "refusing $DEV: that's an internal disk, never the stick";; esac
 [ -b "$DEV" ] || die "$DEV is not a disk"
 if [ "${GBOS_UPDATE_ANY_DISK:-0}" != 1 ]; then
   [ "$(lsblk -dno TRAN "$DEV" | tr -d ' ')" = usb ] || die "$DEV is not a USB disk (lsblk -d -o NAME,SIZE,TRAN,MODEL)"
 fi
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=/tmp/gbos-update.$$; rm -rf "$T"; mkdir -m 700 "$T" || die "can't make $T"; trap 'rm -rf "$T"' EXIT
 
 # 1. Partition tables: the image's (its first 34 sectors) against the stick's
 zstd -dc "$IMG" 2>/dev/null | head -c $((34*512)) > "$T/img.gpt"
-[ "$(stat -c %s "$T/img.gpt")" = $((34*512)) ] || die "can't read $IMG (a .img.zst from build_usb.sh?)"
+[ "$(wc -c < "$T/img.gpt" | tr -d ' ')" = $((34*512)) ] || die "can't read $IMG (a .img.zst from build_usb.sh?)"
 dd if="$DEV" of="$T/dev.gpt" bs=512 count=34 status=none || die "can't read $DEV"
 for f in img dev; do [ "$(dd if="$T/$f.gpt" bs=1 skip=512 count=8 status=none)" = "EFI PART" ] ||
   die "no GPT on the $( [ $f = img ] && echo image || echo stick)"; done
 u64() { od -An -t u8 -j "$2" -N 8 "$1" | tr -d ' '; }
 u32() { od -An -t u4 -j "$2" -N 4 "$1" | tr -d ' '; }
+slice() { dd if="$1" bs=1 skip=$2 count=$3 status=none | sha256sum; }   # bytes $2.. of file $1, hashed
 [ "$(u64 "$T/img.gpt" 584)" = 2 ] && [ "$(u32 "$T/img.gpt" 596)" = 128 ] || die "unexpected GPT in the image"
 [ "$(u64 "$T/dev.gpt" 584)" = 2 ] && [ "$(u32 "$T/dev.gpt" 596)" = 128 ] || die "unexpected GPT on the stick"
 names=(KERN-A vbmeta super metadata userdata gbos_logs)
 for i in 1 2 3 4 5 6; do o=$((1024 + (i-1)*128))
   # type GUID, partition GUID, first and last sector (48 bytes), and the name (72 bytes); not the attributes, where
   # depthcharge keeps KERN-A's boot tries
-  cmp -s <(dd if="$T/img.gpt" bs=1 skip=$o count=48 status=none) <(dd if="$T/dev.gpt" bs=1 skip=$o count=48 status=none) &&
-  cmp -s <(dd if="$T/img.gpt" bs=1 skip=$((o+56)) count=72 status=none) <(dd if="$T/dev.gpt" bs=1 skip=$((o+56)) count=72 status=none) ||
+  [ "$(slice "$T/img.gpt" $o 48)" = "$(slice "$T/dev.gpt" $o 48)" ] &&
+  [ "$(slice "$T/img.gpt" $((o+56)) 72)" = "$(slice "$T/dev.gpt" $((o+56)) 72)" ] ||
     die "partition $i (${names[$i-1]}) differs between the image and the stick: this image needs a full write (dd), which wipes the data"
 done
 S=$(u64 "$T/img.gpt" $((1024 + 32))); E=$(u64 "$T/img.gpt" $((1024 + 256 + 40)))   # KERN-A's first, super's last sector

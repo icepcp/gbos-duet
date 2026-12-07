@@ -55,10 +55,10 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
 
    | Step | Script | What it does |
    | --- | --- | --- |
-   | 1 | `vendor.sh` | Emulator vendor + SwiftShader, drm\_hwcomposer (generic KMS), fstab by-name, no sensors/fingerprint HALs, adb networking, Googlebook VPD HAL, Duet Wi-Fi modules/firmware |
+   | 1 | `vendor.sh` | Emulator vendor + SwiftShader, drm\_hwcomposer (generic KMS), fstab by-name, no sensors/fingerprint HALs, adb on QEMU only (off on the Duet), speaker/mic routes, Googlebook VPD HAL, Duet Wi-Fi modules/firmware |
    | 2 | `graft.sh` | Emulator system/system_ext + mica product + Googlebook shell apps + super-partition-utils HAL; re-sign with AOSP test keys |
    | 3 | `hybrid.sh` | Mica Java framework and classpaths onto the emulator native layer; drop ARMv8.2 preopt |
-   | 4 | `rebuild.sh` | Pack ext4 partitions (only those whose staged tree changed); `lpmake.py` builds super; `build_qemu_disk.sh` builds one GPT disk + initrd |
+   | 4 | `rebuild.sh` | Pack ext4 partitions (only those whose staged tree changed); `lpmake.py` builds super; `build_qemu_disk.sh` builds one GPT disk + initrd; tags the vendor fingerprint with a hash of system, system\_ext and product so a data-keeping update looks like one to Android |
    | 5 | `run_qemu.sh` | QEMU `virt`, `-cpu cortex-a72` (ARMv8.0, Duet-equivalent ISA); `MEM=4096` like the Duet, `SMP` defaults to host cores |
 
    For the Duet:
@@ -68,6 +68,7 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
    | 6 | `kernel.sh` | ACK android16-6.12 + `gki_defconfig` + `kernel/duet.config` + `kernel/patches`: MT8183/krane drivers built in, plus virtio for QEMU. Installs the Rust toolchain ACK needs (ashmem is a Rust driver) |
    | 7 | `build_usb.sh` | 14 GiB live-USB image: vboot-signed FIT kpart (lz4 kernel, krane DTBs, ramdisk) + super, metadata, userdata, and an ext4 log partition. Fixed layout and reproducible filesystems. Stops first if `dtcheck.py` finds a krane device with no driver in the kernel |
    | 8 | `run_qemu.sh` with `GUEST=usb` | Boots that image file under QEMU the way the Duet would (Duet command line, disk on SCSI, found by partition UUID). `WARM=1` starts from a saved first boot (`qemu_warm_save.sh`) and skips about 18 minutes of first-boot compilation |
+   | 9 | `duet-update.sh` | Updates a stick in place from ChromeOS VT2 and keeps Googlebook's data: writes only KERN-A, vbmeta and super from the same `.img.zst`, after checking the partition tables match, and reads them back (`docs/duet-usb.md`) |
 
 4. **Inspect** the running guest:
    - `python3 scripts/gsh.py '<cmd>' 200` runs a root shell over the serial console.

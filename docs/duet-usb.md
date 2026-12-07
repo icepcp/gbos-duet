@@ -12,7 +12,7 @@ software-rendered for now, so expect it to be slow.
 - A USB stick of **16 GB or more** (the image is 14 GiB), USB 3 if possible.
   - The Duet's only port is USB-C, so use a USB-C stick or a USB-C adapter.
   - Better, use a **USB-C hub with Ethernet and power pass-through**. The stick, a charger and a network
-    cable can then share the port, and you get `adb` over Ethernet. (Wi-Fi works too; see "adb over the network".)
+    cable can then share the port. (Network adb is off on the Duet from boot 10: see "adb" below.)
 - The keyboard cover: Ctrl+U at the boot screen needs it, and it makes setup easier.
 - The image: `build/out/gbos-duet-usb.img.zst`, about 2.2 GB, built by `scripts/build_usb.sh`. Copy it off the
   build machine, e.g. `scp <build-host>:gbos-duet/build/out/gbos-duet-usb.img.zst .`
@@ -224,20 +224,12 @@ External display: plug a monitor in through a USB-C to HDMI adapter, or a hub th
 DisplayPort alt mode, as most do). The Duet's display output tops out at 1080p at 30 Hz, so most monitors run at
 720p. It's built in but untested; a photo of what the monitor and the Duet show helps.
 
-**adb over the network.** Once Android is up on Wi-Fi (or a hub's Ethernet), a computer on the same network can
-connect without a cable:
-
-```
-adb connect <duet-ip>:5555        # the IP: Settings, in the Wi-Fi network's details, or your router's device list
-adb shell dmesg > duet-dmesg.txt   # kernel log of this boot
-adb logcat -d > duet-logcat.txt    # Android's log so far
-adb bugreport duet-bugreport.zip   # everything (takes a few minutes)
-```
-
-`adb root` works (userdebug build). **Warning:** on this image adb asks for no confirmation (`ro.adb.secure=0`),
-so anyone on the same network can connect and get a root shell, and the Duet advertises it on the network. This
-is on whether you use it or not (boots 6–9). Take Googlebook online on your own network only, not on public Wi-Fi.
-Boot 10 turns network adb off on the Duet.
+**adb.** From boot 10 on, adb is off on the Duet: nothing listens on the network, and switching on USB debugging
+opens only a local (vsock) socket. The logs come from the stick instead (`duet-logs.sh`, "Logs on the stick" above).
+adb had no authorization (`ro.adb.secure=0`, root with `adb root`), and on boots 6–9 it listened on port 5555 over
+Wi-Fi and advertised itself there, whether you used it or not: on those images, take Googlebook online on your own
+network only, never on public Wi-Fi. QEMU keeps adb on the build host's loopback (`androidboot.gbos.adbtcp=1`, which
+only `run_qemu.sh` passes).
 
 ## What was tested
 
