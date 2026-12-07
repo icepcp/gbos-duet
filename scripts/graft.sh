@@ -26,13 +26,25 @@ sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/product/etc/bu
 # product: mica's Qualcomm display script (init.qti.display.rc starts it at post-fs-data). Its domain doesn't exist
 # in this policy, and the Duet has no Qualcomm display.
 sudo rm -f $S/product/etc/init/init.qti.display.rc $S/product/bin/init.qti.display.sh
+# Cell Broadcast (emergency alerts from the cell network): the Duet has no modem, so its two apps never get a message.
+# Its service runs in the network stack's process, and when it hung once (an ANR under QEMU's CPU load) Android
+# killed that process, and system_server restarted with it ("Lost network stack"; notes/FINDINGS.md). The APEX holds
+# only the two apps, their permission lists and their feature flags: no classpath jars. Its resource overlay goes too.
+for f in system/system/apex/com.google.android.cellbroadcast.apex product/overlay/CellBroadcastReceiverResCommon_Sys.apk; do
+  [ -e $S/$f ] || { echo "graft: $f is gone: recheck the Cell Broadcast removal" >&2; exit 1; }; sudo rm -f $S/$f; done
 echo "== system_ext: swap AOSP shell for Googlebook shell"
 for a in SystemUI Launcher3QuickStep Settings GoogleSdkSetup; do sudo rm -rf $S/system_ext/priv-app/$a; done
 for a in SystemUITitan SettingsGoogle NexusLauncherRelease SetupWizardDesktopPrebuilt_cl3b ChromePrewarm FauResetPreferences \
-         RepairMode-Desktop SystemUIClocks-BigNum SystemUIClocks-Calligraphy SystemUIClocks-Growth SystemUIClocks-Inflate \
+         SystemUIClocks-BigNum SystemUIClocks-Calligraphy SystemUIClocks-Growth SystemUIClocks-Inflate \
          SystemUIClocks-Metro SystemUIClocks-NumOverlap SystemUIClocks-Weather WallpaperPickerGoogleRelease YourWidgetsStub \
          com.android.desktop.serviceability dcf snapshotservice; do sudo cp -a $MSE/priv-app/$a $S/system_ext/priv-app/; done
-for a in DesktopRepairModeResources DisplayCaptureService PersistentBackgroundServices-desktop PowerOffAlarm; do sudo cp -a $MSE/app/$a $S/system_ext/app/; done
+for a in DisplayCaptureService PersistentBackgroundServices-desktop PowerOffAlarm; do sudo cp -a $MSE/app/$a $S/system_ext/app/; done
+# Not mica's repair-mode app (RepairMode-Desktop, its resources and their overlay; COMPAT #29): at every boot, for each
+# user, its boot receiver asks Dell's serviceability service (a mica vendor app) for the VPD and crashes when that
+# isn't there (boots 8, 11). Repair mode is for sending a Googlebook in for service; it has no meaning on the Duet's
+# stick. system_server's own DesktopRepairModeService stays: it handles the missing VPD with a warning.
+[ -e $S/product/overlay/RepairModeDesktopOverlay-Common.apk ] || { echo "graft: repair mode's overlay moved" >&2; exit 1; }
+sudo rm -f $S/product/overlay/RepairModeDesktopOverlay-Common.apk
 sudo mkdir -p $S/system_ext/overlay; sudo cp -a $MSE/overlay/. $S/system_ext/overlay/
 for d in permissions sysconfig default-permissions; do
   [ -d $MSE/etc/$d ] || continue
