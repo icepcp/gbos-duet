@@ -153,6 +153,8 @@ echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
 #      name, so it goes in unrenamed (boots 8b and 9 had it renamed to the base name: "QCA Failed to request file",
 #      no NVM, setup timed out and the controller never came up). gbos.rc loads hci_uart; the UART itself needs 8250.nr_uarts on the command line
 #      (kernel/cmdline-duet.txt: GKI's 8250 has no ports, so neither UART probed until boot 9: -EINVAL).
+#      Boot 10: setup completed, then the first long reply (Read Local Supported Commands) never arrived whole and
+#      the controller never came up. gbos-bt.sh (below) watches that first power-on and retries at lower speeds.
 #      The emulator's HAL (user bluetooth) unblocks through /dev/rfkill, root-only until this rule, and finds hci0
 #      over the mgmt socket. The QCA6174A (ROME) answers the LE_ADV_FILTER (APCF) vendor query with a truncated
 #      opcode and the stack aborts: the kukui LineageOS port's fix, the same property as trogdor's LineageOS.
@@ -252,8 +254,9 @@ on early-boot && property:ro.boot.gbos.target=duet
     # Bluetooth: QCA6174 on UART1 (serdev; needs 8250.nr_uarts on the command line). hci_uart brings bluetooth,
     # btqca and rfkill; btqca loads the rampatch and NVM from /vendor/firmware/qca when hci0 registers.
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
-    # If btqca leaves the controller unconfigured (no usable address), give it the VPD's (gbos-btaddr.sh, below)
-    start gbos-btaddr
+    # Watch the controller's first power-on; retry it at lower speeds if it fails; give it the VPD's address if
+    # btqca leaves it unconfigured (gbos-bt.sh, below)
+    start gbos-bt
     # Brightness: drm_hwcomposer (user system, group graphics) writes the backlight itself. Root-owned, every write
     # failed (EACCES, boot 8) and took the frame with it: a black flash per slider step, brightness unchanged.
     # The backlight is built in, and the composer (class hal) starts at boot, after this.
@@ -266,7 +269,7 @@ on early-boot && property:ro.boot.gbos.target=duet
 on boot && property:ro.boot.gbos.target=duet
     start gbos-audio
 
-service gbos-btaddr /vendor/bin/gbos-btaddr.sh
+service gbos-bt /vendor/bin/gbos-bt.sh
     user root
     group root bluetooth net_admin
     oneshot
@@ -295,7 +298,11 @@ sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/i
 # card is up: the routes alsa-ucm-conf's mt8183_mt6358_ts3a227_max98357 uses (via the kukui port's notes; control
 # names checked in our kernel's mt8183-afe-pcm.c, mt8183-dai-i2s.c, mt8183-dai-adda.c and mt6358.c), and
 # /dev/snd/pcmC0D0c as a link to pcmC0D5c, so the HAL's recording opens the mic (tinyalsa doesn't check the device
-# number the kernel reports). Results in logcat (tag gbos-audio) and vendor.gbos.audio (info.txt).
+# number the kernel reports). And the mic level: the DMIC path has no codec gain (only the analog mics have a PGA),
+# so speech recorded far below full scale (boot 10, "too soft"); the kukui port's HAL multiplies by 16, ChromeOS's
+# CRAS applies a gain too, the emulator HAL has none. Our kernel's MediaTek PCM driver multiplies captured 16-bit
+# samples by snd_soc_mtk_common.capture_gain (kernel/patches/0005; 1 by default), set to 16 here.
+# Results in logcat (tag gbos-audio) and vendor.gbos.audio (info.txt).
 sudo tee $SV/bin/gbos-audio.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet: the Duet's speaker and built-in mic routes (scripts/vendor.sh step 7)
@@ -316,28 +323,110 @@ set_ctl "UL3_CH1 ADDA_UL_CH1" 1
 set_ctl "UL3_CH2 ADDA_UL_CH2" 1
 mic=none
 if [ -e /dev/snd/pcmC0D5c ] && [ ! -e /dev/snd/pcmC0D0c ]; then ln -s pcmC0D5c /dev/snd/pcmC0D0c && mic=pcmC0D5c; fi
-log "card [$card] after ${i}s: $ok of 6 routes set${bad:+, failed:$bad}; recording device 0 -> $mic"
-setprop vendor.gbos.audio "card $card, routes $ok/6${bad:+ failed$bad}, mic $mic"
+# The DMIC has no codec gain: the kernel's capture gain (kernel/patches/0005), x16 like the kukui port's HAL
+g=/sys/module/snd_soc_mtk_common/parameters/capture_gain; gain=none
+[ -e $g ] && echo 16 > $g && gain=x$(cat $g)
+log "card [$card] after ${i}s: $ok of 6 routes set${bad:+, failed:$bad}; recording device 0 -> $mic; mic gain $gain"
+setprop vendor.gbos.audio "card $card, routes $ok/6${bad:+ failed$bad}, mic $mic, gain $gain"
 EOF
 sudo chmod 755 $SV/bin/gbos-audio.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-audio.sh
-# Bluetooth address (COMPAT #5): tools/gbos-btaddr.c, built static here (the host is arm64; ARMv8.0-clean, checked
-# with unguarded.sh and isa_realhits.sh). btqca leaves the QCA6174 unconfigured if its address equals the NVM default
-# and the device tree has no local-bd-address (upstream krane has none); Android's HAL then never sees it and
-# Bluetooth switches itself off. Only in that case it sets the public address from the VPD (bluetooth_mac0) over
-# mgmt, as `btmgmt public-addr` would; a configured controller is left alone. It reports in one line, never the
-# address: logcat tag gbos-btaddr, vendor.gbos.bt (info.txt). The kukui port's Bluetooth works with the same NVM
-# and no such step, so most likely it reports "configured: nothing to do".
+# Audio inputs that don't exist (COMPAT #30). The emulator's primary audio policy declares an FM tuner and telephony
+# RX/TX as attached devices; apps offered them as an "external microphone", and the emulator HAL answers any input
+# but the built-in mic with a generated tone ("unsupported device ..., creating a tone source"): the loud noise of
+# boot 10. Neither exists on the Duet (or under QEMU): their devices, mix ports and routes go. Fails the build if the
+# emulator's file changes.
+sudo python3 -I - $SV/etc/primary_audio_policy_configuration.xml <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+gone = ['        <item>Telephony Tx</item>\n', '        <item>Telephony Rx</item>\n', '        <item>FM Tuner</item>\n',
+        '        <devicePort tagName="Telephony Tx" type="AUDIO_DEVICE_OUT_TELEPHONY_TX" role="sink">\n        </devicePort>\n',
+        '        <devicePort tagName="Telephony Rx" type="AUDIO_DEVICE_IN_TELEPHONY_RX" role="source">\n        </devicePort>\n',
+        '        <devicePort tagName="FM Tuner" type="AUDIO_DEVICE_IN_FM_TUNER" role="source">\n        </devicePort>\n',
+        '        <route type="mix" sink="telephony_rx"\n               sources="Telephony Rx"/>\n',
+        '        <route type="mix" sink="Telephony Tx"\n               sources="telephony_tx"/>\n',
+        '        <route type="mix" sink="fm_tuner"\n               sources="FM Tuner"/>\n']
+for g in gone:
+    assert s.count(g) == 1, g; s = s.replace(g, '')
+for port in ('telephony_tx', 'telephony_rx', 'fm_tuner'):
+    s, n = re.subn(r'\n *<mixPort name="%s" role="(source|sink)">.*?</mixPort>\n' % port, '\n', s, flags=re.S)
+    assert n == 1, port
+for word in ('Telephony', 'telephony', 'FM Tuner', 'fm_tuner'):
+    assert word not in s, word
+open(p, 'w').write(s)
+PY
+# Bluetooth (COMPAT #5): gbos-bt.sh, started once hci_uart is loaded, while the kernel's first power-on of the
+# QCA6174 is under way. Boot 10: setup completed, then bytes went missing from the first reply longer than the
+# UART's FIFO (32 bytes as the 8250 core sees it; Read Local Supported Commands), the command timed out, and the controller never came up.
+# A try is one power-on (firmware download, then the kernel's first HCI commands). It worked once the controller is
+# listed over mgmt; it failed once the driver injects its hardware error (after the controller dump times out, ~35 s
+# after the timeout; by then the closed device ignores it) or after 90 s. Then: unbind (hci_qca powers the chip off:
+# kernel/patches/0004), the next speed in hci_uart's qca_oper_speed (same patch), bind. Tries: 3 Mbaud twice (if
+# the second works, the failure is intermittent), 3 Mbaud with the CPUs' deep idle states off (if that works, it's
+# interrupt latency), then 2 M, 1 M (exact on the 26 MHz clock; 3 M is 0.38% slow) and 115200 baud. The first that
+# works stays for the session. Each try records the Bluetooth UART's counters from /proc/tty/driver/serial (oe:
+# FIFO overruns, fe: framing errors, brk: breaks; only non-zero ones are shown): lost bytes vs a wrong speed.
+# tools/gbos-btaddr.c (built static here: the host is arm64; ARMv8.0-clean, checked with unguarded.sh and
+# isa_realhits.sh) does the mgmt part: waits for a listed controller, and if btqca left it unconfigured for want of
+# an address (its address equals the NVM default and the device tree has no local-bd-address, as upstream krane),
+# sets the VPD's (bluetooth_mac0) as `btmgmt public-addr` would; a configured controller is left alone. Nothing
+# here records an address. Results: logcat and the kernel log (tag gbos-bt), /dev/gbos-bt.txt (appended to
+# info.txt), vendor.gbos.bt, and a notification when it's done, so the user knows when to try Bluetooth.
 gcc -static -Os -Wall -Werror -o $B/gbos-btaddr $HOME/gbos-duet/tools/gbos-btaddr.c
 sudo install -m 755 -o root -g root $B/gbos-btaddr $SV/bin/gbos-btaddr; rm -f $B/gbos-btaddr
-sudo tee $SV/bin/gbos-btaddr.sh >/dev/null <<'EOF'
+sudo tee $SV/bin/gbos-bt.sh >/dev/null <<'EOF'
 #!/system/bin/sh
-# gbos-duet: run gbos-btaddr once hci_uart is loaded (scripts/vendor.sh step 7); waits up to 40 s for the controller
-r=$(/vendor/bin/gbos-btaddr 40); s=$?
-/system/bin/log -t gbos-btaddr -p i "$r (exit $s)"
-setprop vendor.gbos.bt "$r"
+# gbos-duet: bring up the Duet's Bluetooth, retrying at lower speeds (scripts/vendor.sh step 7; COMPAT #5)
+P=/sys/module/hci_uart/parameters/qca_oper_speed
+DRV=/sys/bus/serial/drivers/hci_uart_qca
+OUT=/dev/gbos-bt.txt
+log() { /system/bin/log -t gbos-bt -p i "$*"; echo "gbos-bt: $*" > /dev/kmsg; echo "$*" >> $OUT; }
+uart() { grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(tx|rx|fe|pe|brk|oe|bo):[0-9]+' | tr '\n' ' '; }
+idle() { for f in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]/disable; do [ -e $f ] && echo $1 > $f; done; }
+hal() { pidof android.hardware.bluetooth-service.default >/dev/null && echo running || echo "not running"; }
+finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
+  cmd notification post -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
+
+: > $OUT; chmod 644 $OUT
+dev=$(ls -d /sys/bus/serial/devices/serial*-* 2>/dev/null | head -1); dev=${dev##*/}
+if [ ! -d $DRV ] || [ -z "$dev" ] || [ ! -e $P ]; then
+  log "no QCA Bluetooth UART here (driver: $([ -d $DRV ] && echo yes || echo no), device: ${dev:-none}, speed parameter: $([ -e $P ] && echo yes || echo no))"
+  setprop vendor.gbos.bt "no QCA Bluetooth UART"; setprop vendor.gbos.bt.done 1; exit 0
+fi
+try=0
+for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
+  try=$((try + 1)); speed=${s%:*}; what="$speed baud"
+  case $s in *:idle-off) what="$what, deep CPU idle states off";; esac
+  u0=$(uart)
+  if [ $try = 1 ]; then
+    echo "gbos-bt: try 1 starts ($what: the boot's own power-on)" > /dev/kmsg
+  else
+    echo $dev > $DRV/unbind 2>/dev/null; sleep 2
+    case $s in *:idle-off) idle 1;; *) idle 0;; esac
+    echo $speed > $P
+    echo "gbos-bt: try $try starts ($what)" > /dev/kmsg
+    if ! echo $dev > $DRV/bind 2>/dev/null; then log "try $try ($what): bind failed"; continue; fi
+  fi
+  t=0; res=""
+  while [ $t -lt 90 ]; do
+    r=$(/vendor/bin/gbos-btaddr 1)
+    case "$r" in "no controller"*) ;; *) res=works; break;; esac
+    dmesg | sed -n "/gbos-bt: try $try starts/,\$p" | grep -q 'Injecting HCI hardware error event' && { res=failed; break; }
+    t=$((t + 2))
+  done
+  u1=$(uart)
+  if [ "$res" = works ]; then
+    log "try $try ($what): works after ${t} s: $r. UART before [$u0] after [$u1]; Bluetooth HAL $(hal)"
+    finish "works: try $try, $what" "Bluetooth is ready (try $try, $what). You can turn it on now."
+    exit 0
+  fi
+  log "try $try ($what): ${res:-nothing} after ${t} s. UART before [$u0] after [$u1]; Bluetooth HAL $(hal)"
+done
+idle 0
+log "all $try tries failed; UART interrupts: $(grep -E 'ttyS1|11003000' /proc/interrupts | tr -s ' ')"
+finish "all $try tries failed" "Bluetooth didn't come up after $try tries at four speeds. Please send the logs."
 EOF
-sudo chmod 755 $SV/bin/gbos-btaddr.sh
-for f in gbos-btaddr gbos-btaddr.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
+sudo chmod 755 $SV/bin/gbos-bt.sh
+for f in gbos-btaddr gbos-bt.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
 # 7b. Sensors (COMPAT #8: auto-rotate, auto-brightness). The emulator's AIDL multihal stays; it loads the sub-HALs
@@ -469,12 +558,19 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
-    echo "Bluetooth address step: [$(getprop vendor.gbos.bt)]"
-    echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,3 /proc/asound/pcm 2>/dev/null | tr '\n' ';')"
-    echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [$(dumpsys sensorservice 2>/dev/null | grep -E '^0x[0-9a-fA-F]+\)|No Sensors' | cut -d'|' -f1,4 | tr -s ' ' | tr '\n' ';')]"
+    echo "Bluetooth (gbos-bt): [$(getprop vendor.gbos.bt)] (its tries are appended below when it's done)"
+    echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,2 /proc/asound/pcm 2>/dev/null | tr -s ' ' | tr '\n' ';')"
+    sens=$(dumpsys sensorservice 2>/dev/null | grep -E '\| *type: android\.sensor\.' | sed -E 's/^[^)]*\) *//; s/ *\|.*type: android\.sensor\.([a-z_.]*).*/ (\1)/' | sort -u | tr '\n' ';')
+    echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [${sens:-none}]"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
   } >> $D/info.txt
   ) &
+# gbos-bt's tries can outlast boot (up to ~6 minutes): append them once it's done (or after 10 minutes)
+( i=0; while [ "$(getprop vendor.gbos.bt.done)" != 1 ] && [ $i -lt 120 ]; do sleep 5; i=$((i + 1)); done
+  { echo; echo "Bluetooth tries (gbos-bt; at $(up) s; done: [$(getprop vendor.gbos.bt.done)]):"
+    cat /dev/gbos-bt.txt 2>/dev/null || echo "(no /dev/gbos-bt.txt)"
+    echo "Bluetooth UART now: [$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null)]"
+  } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
 trap bye TERM

@@ -1147,8 +1147,9 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
     ours, the CPU idle states match, and `hci_qca.c`, `btqca.c`, `8250_mtk.c`, `hci_serdev.c` and serdev differ from
     our 6.12 only in API renames, new chips and an SSR fix. The 8250 core (`8250_port.c`, ~1150 changed lines) and
     `serial_core.c` changed a lot. Their modules sit in a `vendor_dlkm` partition we haven't extracted.
-  - Ruled out: the speed. 3 Mbaud from the 26 MHz clock uses `8250_mtk`'s fractional divider (fraction 7: L 0x77,
-    M 1), so it's exact. Flow control: `hci_qca` enables RTS/CTS when it opens the port (`hci_uart_set_flow_control(hu,
+  - Ruled out: the speed. 3 Mbaud from the 26 MHz clock is 8 clocks a bit plus `8250_mtk`'s fractional divider
+    (fraction 7: L 0x77, M 1, 7 extra clocks a frame): 87 clocks a frame, 2.9885 Mbaud, 0.38% slow. 2 M and 1 M are
+    exact. Flow control: `hci_qca` enables RTS/CTS when it opens the port (`hci_uart_set_flow_control(hu,
     false)` enables: the argument means "disable"). The NVM's own tag 17 already asks for 3 Mbaud with IBS on
     (`82 01 0e ...`), tag 27 deep sleep on, matching what the driver writes.
   - Left: bytes lost on long bursts (RX overrun despite flow control, or interrupt latency), or something
@@ -1162,6 +1163,48 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
   `setGain` only attenuates). Boot 11: a capture gain in the kernel's MediaTek PCM driver.
 - **The phantom input.** The emulator's `primary_audio_policy_configuration.xml` declares an FM tuner and telephony
   RX/TX as attached devices; Telecom's log lists `telephony_rx` and `fm_tuner` among the inputs. No wired headset was
-  ever reported (WiredAccessoryManager: "plugged in: false"). The Duet sku176 has no headphone jack.
+  ever reported (WiredAccessoryManager: "plugged in: false"). The Duet sku176 has no headphone jack. The loud noise
+  when the user picked it: the emulator HAL answers any input device but the built-in mic with a generated tone
+  (its strings: "unsupported device: '%s', creating a tone source").
 - **Sensors**: `cros-ec-accel`, `cros-ec-gyro`, `cros-ec-light` (and the auxadc) under IIO; the identity axis map is
   right. **adb**: adbd stopped, USB config `none`, listening on vsock only.
+
+## Boot 11 preparation: Bluetooth tries, mic gain, no phantom inputs (Dec 7)
+
+- **Why the Bluetooth failure points at lost bytes.** The 8250 core treats the UART as an ST16650V2 (autoconfig, here
+  and in the kukui port's log): a 32-byte FIFO, RX interrupt at 16 bytes. (That's the core's table for the type; the
+  MT8183's real FIFO depth isn't in the kernel. The argument holds for any depth under 71 bytes.) Every reply the
+  controller sent before the failure fits in such a FIFO whole: setup's vendor events, then the core's Reset, Read
+  Local Features, Read Local Version and Read BD Address (7 to 15 bytes). Read Local Supported Commands (0x1002) is
+  the first reply that doesn't (71 bytes), and the first that fails. A reply that big needs the interrupt handled
+  before the FIFO fills (32 bytes take ~107 µs at 3 Mbaud, ~53 µs past the trigger), or RTS/CTS to hold the sender. After the reassembly error the parser saw an event packet whose code
+  was 0x00: bytes were missing, not garbled. The deep CPU idle state (cluster off) has a 400 µs exit latency in the
+  DT, ours and kukui's alike. The kukui port's notes also show two "Frame reassembly failed (-84)" during the firmware
+  download with Bluetooth then working; ours has the same two (around the speed changes) plus the one after setup.
+- **Ruled out on the way:** `/dev/rfkill` (the HAL's access was an SELinux denial in permissive mode, so it opened;
+  the kukui port had to fix its permissions); rfkill blocks anyway let setup run (`hci_dev_open_sync` allows the
+  setup stage). The speed (see boot 10: 0.38% slow). Their kernel has PSCI cpuidle too (its image's strings).
+- **No retry without a re-probe.** `hci_power_on` only announces a controller over mgmt after its first power-on
+  succeeds. When it fails, the device stays registered in setup state forever: Android's HAL never sees it, and
+  nothing re-runs it. `HCIDEVUP` would re-run setup (the QCA driver sets `HCI_QUIRK_NON_PERSISTENT_SETUP`) but leaves
+  the setup flag, so mgmt still wouldn't list it. Unbinding and binding the serdev device (`hci_uart_qca`) gives a new
+  controller and a new first power-on. For ROME, `hci_qca` didn't power the chip off on unbind, and the new probe
+  holds the enable GPIO low only for milliseconds: kernel patch 0004 powers it off in `qca_serdev_remove`, and adds
+  `hci_uart.qca_oper_speed` (the operating speed for the next setup; only speeds `qca_get_baudrate_value()` knows,
+  since any other would quietly ask the chip for 115200 while the host switched to the requested rate). A failed
+  try is over once the driver injects its hardware error (`qca_controller_memdump_timeout`, ~32 s after the command
+  timeout): the device is closed by then, so `hci_recv_frame` drops the event and nothing else runs.
+- **`gbos-bt.sh`** (vendor.sh step 7) runs the tries: the boot's own power-on at 3 Mbaud, 3 Mbaud again
+  (intermittent?), 3 Mbaud with the deep CPU idle states disabled (interrupt latency?), then 2 M, 1 M, 115200. It
+  stops at the first that works and leaves the speed set (every later power-on, such as Android turning Bluetooth
+  on, runs setup again at that speed). Per try: the UART's counters (`/proc/tty/driver/serial`: `oe` overruns, `fe`
+  framing errors, `brk` breaks; zero ones aren't printed) and whether Android's Bluetooth HAL was running. It posts
+  a notification when it's done, so the user knows when to try Bluetooth. `gbos-btaddr` now reports whichever index
+  the controller gets: a rebind while something held the old `hci0` would give `hci1`, which Android's HAL ignores.
+- **Mic gain: kernel patch 0005.** `mtk_afe_pcm_platform` (the MT8183 AFE's PCM component) gets a `.copy` callback:
+  playback is copied exactly as ALSA's default (`copy_from_iter` at the DMA position plus the channel offset);
+  capture in S16_LE is multiplied by `snd_soc_mtk_common.capture_gain` with saturation on its way to user space, in a
+  256-byte bounce buffer. The DMA buffer itself is never touched: the hardware's position can run ahead of what was
+  scaled, so scaling in place would double-scale or miss chunks. Other formats and gain 1 (the default) copy as
+  before. The emulator HAL reads with `pcm_readi` (its strings), which goes through `.copy`. `gbos-audio.sh` sets 16,
+  the kukui port's factor (+24 dB).

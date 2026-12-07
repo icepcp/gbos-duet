@@ -1,0 +1,56 @@
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index 5ece1bfb8..ab4a135c0 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -1417,6 +1417,16 @@ static int qca_send_power_pulse(struct hci_uart *hu, bool on)
+ 	return 0;
+ }
+ 
++/*
++ * gbos-duet: the operating speed for the next setup, so a script can retry a controller that loses data at the
++ * default speed with a slower link (unbind and bind the serdev device in between). 0: the device tree's or the
++ * driver's default. Only speeds qca_get_baudrate_value() knows are taken: any other would quietly ask the chip
++ * for 115200 while the host switched to the requested rate.
++ */
++static unsigned int qca_oper_speed;
++module_param(qca_oper_speed, uint, 0644);
++MODULE_PARM_DESC(qca_oper_speed, "QCA UART operating speed for the next setup (0: default)");
++
+ static unsigned int qca_get_speed(struct hci_uart *hu,
+ 				  enum qca_speed_type speed_type)
+ {
+@@ -1428,6 +1438,13 @@ static unsigned int qca_get_speed(struct hci_uart *hu,
+ 		else if (hu->proto->init_speed)
+ 			speed = hu->proto->init_speed;
+ 	} else {
++		unsigned int override = READ_ONCE(qca_oper_speed);
++
++		if (override && (override == 115200 ||
++				 qca_get_baudrate_value(override) != QCA_BAUDRATE_115200))
++			return override;
++		if (override)
++			bt_dev_warn(hu->hdev, "qca_oper_speed %u not supported, ignored", override);
+ 		if (hu->oper_speed)
+ 			speed = hu->oper_speed;
+ 		else if (hu->proto->oper_speed)
+@@ -2514,6 +2531,20 @@ static void qca_serdev_remove(struct serdev_device *serdev)
+ 	}
+ 
+ 	hci_uart_unregister_device(&qcadev->serdev_hu);
++
++	/*
++	 * gbos-duet: a ROME-class chip with only an enable GPIO stays powered when the device is unbound, and a new
++	 * probe drives the GPIO low for just milliseconds before powering it up. Power it off here, so an unbind and
++	 * bind starts from a reset chip.
++	 */
++	switch (qcadev->btsoc_type) {
++	case QCA_ROME:
++		if (qcadev->bt_en)
++			gpiod_set_value_cansleep(qcadev->bt_en, 0);
++		break;
++	default:
++		break;
++	}
+ }
+ 
+ static void qca_serdev_shutdown(struct device *dev)

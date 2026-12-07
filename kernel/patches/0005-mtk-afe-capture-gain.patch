@@ -1,0 +1,75 @@
+diff --git a/sound/soc/mediatek/common/mtk-afe-platform-driver.c b/sound/soc/mediatek/common/mtk-afe-platform-driver.c
+index 70fd05d5f..9ba45b781 100644
+--- a/sound/soc/mediatek/common/mtk-afe-platform-driver.c
++++ b/sound/soc/mediatek/common/mtk-afe-platform-driver.c
+@@ -8,6 +8,8 @@
+ 
+ #include <linux/module.h>
+ #include <linux/dma-mapping.h>
++#include <linux/minmax.h>
++#include <linux/uio.h>
+ #include <sound/soc.h>
+ 
+ #include "mtk-afe-platform-driver.h"
+@@ -128,6 +130,53 @@ int mtk_afe_pcm_new(struct snd_soc_component *component,
+ }
+ EXPORT_SYMBOL_GPL(mtk_afe_pcm_new);
+ 
++/*
++ * gbos-duet: a capture gain. On the MT8183 boards the built-in DMIC reaches the AFE with no codec gain (the PGA is
++ * on the analog mic path only), so speech records far below full scale. ChromeOS's CRAS applies a gain in software,
++ * and so does the kukui LineageOS port's audio HAL (x16); Android's emulator HAL that this port runs has none.
++ * Captured 16-bit samples are multiplied by capture_gain on their way to user space, saturating. The DMA buffer is
++ * never touched (the hardware pointer can run ahead of it); playback is copied exactly as ALSA's default does.
++ * 1 = off (the default); a boot script sets it on the boards that need it.
++ */
++static unsigned int capture_gain = 1;
++module_param(capture_gain, uint, 0644);
++MODULE_PARM_DESC(capture_gain, "Multiply 16-bit captured samples by this, saturating (1-64; 1: off)");
++
++static int mtk_afe_pcm_copy(struct snd_soc_component *component,
++			    struct snd_pcm_substream *substream, int channel,
++			    unsigned long pos, struct iov_iter *iter,
++			    unsigned long bytes)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	void *ptr = runtime->dma_area + pos +
++		    channel * (runtime->dma_bytes / runtime->channels);
++	unsigned int gain = READ_ONCE(capture_gain);
++	__le16 buf[128];
++
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
++		return copy_from_iter(ptr, bytes, iter) == bytes ? 0 : -EFAULT;
++
++	if (gain <= 1 || gain > 64 || runtime->format != SNDRV_PCM_FORMAT_S16_LE)
++		return copy_to_iter(ptr, bytes, iter) == bytes ? 0 : -EFAULT;
++
++	while (bytes) {
++		size_t n = min_t(size_t, bytes, sizeof(buf));
++		const __le16 *src = ptr;
++		size_t i;
++
++		for (i = 0; i < n / 2; i++) {
++			int v = (s16)le16_to_cpu(src[i]) * (int)gain;
++
++			buf[i] = cpu_to_le16((u16)(s16)clamp(v, -32768, 32767));
++		}
++		if (copy_to_iter(buf, n, iter) != n)
++			return -EFAULT;
++		ptr += n;
++		bytes -= n;
++	}
++	return 0;
++}
++
+ static int mtk_afe_component_probe(struct snd_soc_component *component)
+ {
+ 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
+@@ -148,6 +197,7 @@ static int mtk_afe_component_probe(struct snd_soc_component *component)
+ const struct snd_soc_component_driver mtk_afe_pcm_platform = {
+ 	.name		= AFE_PCM_NAME,
+ 	.pointer	= mtk_afe_pcm_pointer,
++	.copy		= mtk_afe_pcm_copy,
+ 	.pcm_construct	= mtk_afe_pcm_new,
+ 	.probe		= mtk_afe_component_probe,
+ };
