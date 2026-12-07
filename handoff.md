@@ -389,8 +389,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   on) and for recording (no such capture device: `/dev/snd/pcmC0D0c` is made a link to `pcmC0D5c`, UL3, the DMIC
   route). QEMU has no card. Check on the Duet: sound from the speaker, a recording; if the card isn't card 0
   (a USB audio device at boot), the script reports it and sets nothing.
-- [ ] Sensors: cros-ec accelerometer/light are in the kernel (IIO). Needs a sensors HAL (the ranchu multihal is
-  removed); the kukui port's IIO sub-HAL is a candidate.
+- [ ] Sensors: the boot 10 image has a sensors HAL: the emulator's multihal with the kukui port's IIO sub-HAL
+  (vendor.sh step 7b; COMPAT #8). QEMU: clean with no sensors. On the Duet: auto-rotate direction (axis map in
+  `/vendor/etc/sensors/sensor_hal_configuration.xml`, ours), adaptive brightness, info.txt "Sensors:".
 - [ ] GPU: Panfrost is in the kernel. Needs Mesa (GLES/Vulkan via PanVK) for Android, built for ARMv8.0, and
   the drm\_hwcomposer `generic` backend with overlay planes. The kukui port's Mesa 25.3 build is a graft
   candidate.

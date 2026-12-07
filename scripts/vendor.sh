@@ -37,9 +37,9 @@ sedl -e 's#^/dev/block/vdc #/dev/block/by-name/userdata #' \
   -e 's#^/dev/block/platform/a003c00.virtio_mmio/by-name/metadata#/dev/block/by-name/metadata#' $SV/etc/fstab.ranchu
 
 # 3. Ranchu HALs that abort in a loop without the emulator host -> remove service + VINTF declaration:
-#    sensors multihal, and the fingerprint HAL ("Could not open the sensor service: 'fingerprintlisten'").
-sudo rm -f $SV/etc/init/android.hardware.sensors-service-multihal.rc $SV/etc/vintf/manifest/android.hardware.sensors-multihal.xml \
-  $SV/etc/init/android.hardware.biometrics.fingerprint-service.ranchu.rc \
+#    the fingerprint HAL ("Could not open the sensor service: 'fingerprintlisten'"). The sensors multihal stays, with
+#    the Duet's sub-HAL in place of ranchu's (step 7b).
+sudo rm -f $SV/etc/init/android.hardware.biometrics.fingerprint-service.ranchu.rc \
   $SV/etc/vintf/manifest/android.hardware.biometrics.fingerprint-service.ranchu.xml
 #    And bt_vhci_forwarder, the bridge to the emulator host's virtual Bluetooth controller (/dev/vhci, virtio
 #    console): it ran on the Duet too (boot 8), and with hci_vhci loaded it would add a fake controller.
@@ -311,6 +311,63 @@ EOF
 sudo chmod 755 $SV/bin/gbos-audio.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-audio.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
+# 7b. Sensors (COMPAT #8: auto-rotate, auto-brightness). The emulator's AIDL multihal stays; it loads the sub-HALs
+#    listed in /vendor/etc/sensors/hals.conf. Ranchu's sub-HAL needs the emulator host (it crash-looped the service,
+#    so step 3 used to remove the whole multihal). In its place: the kukui LineageOS port's IIO sub-HAL
+#    (android.hardware.sensors@2.1-kukui-subhal.so, from their vendor image as Mesa in step 9, Apache-2.0; built for
+#    krane, running there), taken at build time, never committed. Checked on the host: no unguarded ARMv8.1+
+#    instructions (unguarded.sh, isa_realhits.sh: 0), every symbol resolves against our vendor, system and bionic
+#    (symcheck.py). It finds the EC's IIO devices by name (cros-ec-accel, cros-ec-gyro, cros-ec-light) under
+#    /sys/bus/iio/devices, reads /dev/iio:deviceN, and takes each sensor's axis mapping from
+#    /vendor/etc/sensors/sensor_hal_configuration.xml. Ours is the identity, as theirs: their display is the
+#    portrait panel turned 270 degrees by SurfaceFlinger, ours the same through drm_hwcomposer and the panel's
+#    rotation = <270> (the touch IDC from them fits for the same reason). The multihal runs as system: ueventd gives
+#    the IIO nodes and the buffer and scan controls to system (their krane rules).
+KS=/mnt/kukui/vendor/lib64/android.hardware.sensors@2.1-kukui-subhal.so
+[ -s $KS ] || { echo "missing $KS (kukui vendor image not mounted? sources.sh)" >&2; exit 1; }
+sudo install -m 644 -o root -g root $KS $SV/lib64/
+sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/lib64/$(basename $KS)
+echo "$(basename $KS)" | sudo tee $SV/etc/sensors/hals.conf >/dev/null
+sudo tee $SV/etc/sensors/sensor_hal_configuration.xml >/dev/null <<'EOF'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- gbos-duet (scripts/vendor.sh step 7b): the Duet's EC sensors for the kukui IIO sub-HAL. The axes are already in
+     the landscape frame Android shows (the panel's rotation = <270>), so the mapping is the identity. -->
+<sensorHalConfiguration version="1.0">
+    <modules>
+        <module halName="android.hardware.sensors@2.1-kukui-subhal" halVersion="2.1">
+            <sensors>
+                <sensor name="cros-ec-accel" type="1">
+                    <configuration>
+                        <orientation rotate="true">
+                            <x map="0" negate="false"/>
+                            <y map="1" negate="false"/>
+                            <z map="2" negate="false"/>
+                        </orientation>
+                        <location><x>0</x><y>0</y><z>0</z></location>
+                    </configuration>
+                </sensor>
+                <sensor name="cros-ec-gyro" type="4">
+                    <configuration>
+                        <orientation rotate="true">
+                            <x map="0" negate="false"/>
+                            <y map="1" negate="false"/>
+                            <z map="2" negate="false"/>
+                        </orientation>
+                        <location><x>0</x><y>0</y><z>0</z></location>
+                    </configuration>
+                </sensor>
+            </sensors>
+        </module>
+    </modules>
+</sensorHalConfiguration>
+EOF
+sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/sensors/sensor_hal_configuration.xml
+{ echo "/dev/iio:device*                                            0660   system     system"
+  for a in buffer/enable buffer/length buffer/hwfifo_timeout sampling_frequency \
+           scan_elements/in_accel_{x,y,z}_en scan_elements/in_anglvel_{x,y,z}_en scan_elements/in_timestamp_en; do
+    printf '%-60s %s\n' "/sys/bus/iio/devices/iio:device* $a" "0660   system     system"; done; } | sudo tee -a $SV/etc/ueventd.rc >/dev/null
+[ "$(sudo cat $SV/etc/sensors/hals.conf)" = "$(basename $KS)" ] && [ "$(sudo grep -c 'iio:device' $SV/etc/ueventd.rc)" = 12 ]
+
 # 8. Logs on the stick. Everything Android writes to /data is metadata-encrypted, and dmesg/logcat live in RAM, so
 #    a boot that hangs or is powered off leaves nothing readable. build_usb.sh adds an ext4 partition (GPT name
 #    gbos_logs, label GBOS-LOGS); gbos-logsave writes each boot's kernel log and logcat there. ChromeOS's Files app
@@ -378,6 +435,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
     echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,3 /proc/asound/pcm 2>/dev/null | tr '\n' ';')"
+    echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], $(dumpsys sensorservice 2>/dev/null | grep -m1 -E 'Total [0-9]+ h/w sensors|Sensor List:' )"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
   } >> $D/info.txt
   ) &

@@ -49,7 +49,7 @@ Status words:
 | 5 | **Bluetooth** | **Broken**; fix in the boot 9 image (QEMU: driver ready, no controller there) | Boot 8: the user toggled it; the HAL aborted each time (`FD_SET: file descriptor -1`, 10 times) and the stack with it. No controller ever existed: the Bluetooth chip's UART failed to probe (`mt6577-uart 11003000.serial ... error -22`), because GKI's 8250 core has no ports (`SERIAL_8250_RUNTIME_UARTS=0`): it never registers, and every port gets -EINVAL. The modules weren't loaded either. Boot 9: `8250.nr_uarts=4`, `hci_uart` at early-boot, `/dev/rfkill` for the `bluetooth` user, `bluetooth.le.disable_apcf_extended_features=1` (the QCA6174A's vendor-command quirk; kukui port), `bt_vhci_forwarder` removed. QEMU: 4 ports, the modules load, the HAL opens rfkill and waits for `hci0` instead of aborting | Duet: "QCA setup on UART is completed", `hci0`, the HAL's "hci interface 0 found/ready", then the user's keyboard pairs. If the controller comes up without an address (unconfigured; the HAL only sees configured ones), set one from the VPD (`duet-logs.sh` now records where ChromeOS gets it) |
 | 6 | **Google sign-in, Play Store** | **Works** (boot 8) | The user added their Google account and the Play Store opened, online for hours | – |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
-| 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed). The features are declared (accelerometer, gyroscope, light; #27), the sensors not yet there | The kukui port's IIO sensors sub-HAL |
+| 8 | **Auto-rotate, ambient light** | **Missing**; **sensors HAL in the boot 10 image** (QEMU: comes up cleanly with no sensors) | The kernel has the cros-ec IIO sensors (accelerometer, gyroscope, light). Boot 10: the emulator's AIDL multihal with the kukui LineageOS port's IIO sub-HAL in place of ranchu's (taken from their vendor image at build time; ISA-clean, every symbol resolves), our own axis config (identity: the same 270-degree display frame as theirs), ueventd rules for the IIO nodes. QEMU has no EC: checked only that the service runs without restarts or tombstones and reports no sensors | Duet: turn it to portrait and back with auto-rotate on; dim the room with adaptive brightness on; info.txt "Sensors:" lists the IIO devices. A wrong rotation is a config change (axis map) |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
 | 10 | **Brightness** | **Broken** (boot 8); fix in the boot 9 image | The slider flashed black at each step and the brightness never changed (the user). drm\_hwcomposer runs as `system:graphics` and the backlight files are root's: 127 writes failed with EACCES (`Failed to set brightness ... (13)`), and each failed command failed its frame (79 `presentOrValidate ... BAD_PARAMETER` during the sweep). Boot 9: `gbos.rc` gives `brightness` and `bl_power` to `system:graphics`, mode 0664, at early-boot (the kukui port does the same) | Duet: no "Failed to set brightness" while sliding; the logger notes the files' owner |
 | 11 | **Power button: sleep screen, power menu** | **Works** (boot 5) | Short press turns the screen off and on; long press opens the power menu; Restart from it works | – |
@@ -187,10 +187,12 @@ ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, w
 
 ## Boot 10 (prepared Dec 7, before boot 9's results): adb closed, updates that keep data, sound
 
-**Candidate image** (Dec 7 03:32 build, archived `build/out/archive/gbos-duet-usb-20261207-boot10rc.img.zst`):
-`.zst` sha256 `090c3912928e0e515c87d3c4923f1677454af0324db63d9a13e4628da4073b05`, `.img`
-`0bc306c72739a6bbe7377d8125715cd577312692e5feec9eb947d1844075ec4b`. Boot 9's results may add fixes (below) and
-a rebuild. Not announced yet. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
+**Candidate image** (Dec 7 04:17 build, "boot10rc2", archived
+`build/out/archive/gbos-duet-usb-20261207-boot10rc2.img.zst`): `.zst` sha256
+`ac3eff51965e797fe5e3d9f53db8fec2eb942d56ec6bf2f965659b371d4391a8`, `.img`
+`3d385a63c002d908b67351967aca2afd5084a9925891df2c8b05d60902b8307a`. It replaces the 03:32 rc1 (removed), which had
+everything but the sensors HAL; system is the same, so the update results below hold. Boot 9's results may add fixes
+(below) and a rebuild. Not announced yet. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
 download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547388f9…/scripts/duet-update.sh`, full
 hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
 
@@ -201,6 +203,7 @@ hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chro
 3. **The first stick update that keeps setup and the account** (#22): `duet-update.sh` over boot 9's stick,
    instead of a full write.
 4. **Speaker and microphone** (#3).
+5. **Sensors: auto-rotate and adaptive brightness** (#8), added after the rest (below).
 
 **QEMU results (Dec 7):** a copy of the saved first boot, on boot 9's image, booted (427 s), got three markers (a
 file in user storage, a global setting, a persistent property) and shut down cleanly. `duet-update.sh` then wrote
@@ -214,7 +217,10 @@ non-USB disk are refused. Then:
   `vsock:5555`, no TCP listener, host `adb connect` fails. With `adbtcp=1`: adbd up on `tcp:5555,vsock:5555`.
 - **Audio:** `gbos-audio` ran and reported no MT8183 card (QEMU has none).
 - SystemUI hit one ANR during the post-update boot (TCG load), as QEMU does under load; no new tombstones.
-- Saved as the new warm snapshot (boot 10's post-update state).
+- **Sensors (rc2):** a cold first boot of rc2 (1321 s, one boot) and a warm boot from it (379 s): the multihal
+  with the kukui sub-HAL runs from its first start, no restarts, no tombstones, `dumpsys sensorservice`: "No Sensors
+  on the device" (QEMU has no EC). Saved as the warm snapshot.
+- (The first warm snapshot saved after the update test was broken by `qemu_warm_save.sh`, not by the update: see
+  handoff's gotchas. The update test itself ran on the intact chain.)
 
-Later: newer Googlebook builds (the update plan in `handoff.md`), sensors (auto-rotate, auto-brightness), Dell's
-service apps, the frame-buffer size patch, and the hardware report.
+Later: newer Googlebook builds (the update plan in `handoff.md`), Dell's service apps, the frame-buffer size patch, and the hardware report.

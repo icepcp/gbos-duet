@@ -1055,3 +1055,22 @@ Built and QEMU-tested before boot 9's results (the user was away). Candidate ima
   (mt8183-afe-pcm.c), `MTKAIF_DMIC` Off/On (mt8183-dai-adda.c), `Mic Type Mux` Idle/ACC/DMIC/… (mt6358.c). The
   kukui LineageOS port uses AOSP's example AIDL HAL (also card 0, device 0) and sets no routes in its vendor.
   tinymix here is the old syntax (`tinymix -D 0 '<name>' <value>`).
+- **Sensors** (added to the candidate as rc2). The emulator's multihal (AIDL v3) loads the sub-HALs in
+  `/vendor/etc/sensors/hals.conf`; ranchu's needs the emulator host, so step 3 used to remove the whole multihal.
+  The kukui LineageOS vendor image (mounted at `/mnt/kukui/vendor`) has `android.hardware.sensors@2.1-kukui-subhal.so`,
+  an IIO sub-HAL: it scans `/sys/bus/iio/devices` for `cros-ec-accel`, `cros-ec-gyro`, `cros-ec-light`, reads
+  `/dev/iio:deviceN` and takes axis maps from `/vendor/etc/sensors/sensor_hal_configuration.xml` (libxml2 inside).
+  Host checks: `unguarded.sh` none, `isa_realhits.sh` 0; `symcheck.py` resolves everything against our vendor, system
+  and bionic (`system/lib64/bootstrap`: without it every object looks unresolved). Their config maps axes as the
+  identity for a display turned 270 degrees by SurfaceFlinger; ours is turned the same way by drm\_hwcomposer from
+  the panel's `rotation = <270>` (their touch IDC fits us for the same reason), so ours is the identity too. Their
+  ueventd rules (IIO nodes, buffer and scan controls to system) are in our `ueventd.rc`; ueventd matches
+  `/sys/bus/iio/devices/...` through the subsystem. QEMU (no IIO): cold first boot 1321 s, the service started once
+  and stayed up, "No Sensors on the device", no tombstones; warm boot the same.
+- **A broken warm snapshot (my test tooling, not the image).** After the update test, `qemu_warm_save.sh` saved the
+  overlay of a three-layer chain with `qemu-img convert -B <image>`, which copies only the top layer. The first
+  boot's metadata writes, in the middle layer, were dropped: the next warm boot found "corrupted xattr block" on
+  sda4 (metadata), init rebooted to recovery, failed (no misc partition), then to the bootloader, in a loop (21
+  kernel boots). The saved file also held the update's KERN-A..super, which would have hidden later builds' system.
+  Fixed: safe `qemu-img rebase` onto the image, then keep only clusters after super; a cold first boot made a new
+  snapshot, which then booted clean.

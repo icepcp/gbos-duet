@@ -55,7 +55,7 @@ unpacking, read-only mounts). It's idempotent, so run `scripts/sources.sh mount`
 
    | Step | Script | What it does |
    | --- | --- | --- |
-   | 1 | `vendor.sh` | Emulator vendor + SwiftShader, drm\_hwcomposer (generic KMS), fstab by-name, no sensors/fingerprint HALs, adb on QEMU only (off on the Duet), speaker/mic routes, Googlebook VPD HAL, Duet Wi-Fi modules/firmware |
+   | 1 | `vendor.sh` | Emulator vendor + SwiftShader, drm\_hwcomposer (generic KMS), fstab by-name, sensors (multihal + the kukui port's IIO sub-HAL), no fingerprint HAL, adb on QEMU only (off on the Duet), speaker/mic routes, Googlebook VPD HAL, Duet Wi-Fi modules/firmware |
    | 2 | `graft.sh` | Emulator system/system_ext + mica product + Googlebook shell apps + super-partition-utils HAL; re-sign with AOSP test keys |
    | 3 | `hybrid.sh` | Mica Java framework and classpaths onto the emulator native layer; drop ARMv8.2 preopt |
    | 4 | `rebuild.sh` | Pack ext4 partitions (only those whose staged tree changed); `lpmake.py` builds super; `build_qemu_disk.sh` builds one GPT disk + initrd; tags the vendor fingerprint with a hash of system, system\_ext and product so a data-keeping update looks like one to Android |
