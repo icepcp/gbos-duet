@@ -1,0 +1,100 @@
+# Installing Googlebook on the Duet's eMMC (design, Dec 7; COMPAT #9)
+
+Status: **design, approved in principle by the user (Dec 7)**. Nothing built yet. This replaces ChromeOS on the
+Duet's built-in storage (eMMC: 116 GiB, `mmcblk0`, "DV6DAB" on the user's krane sku176). The firmware is never
+touched, so a ChromeOS recovery stick always brings ChromeOS back.
+
+## What ChromeOS does for us today, and what replaces it
+
+Everything below runs in ChromeOS's console (VT2) now. Each needs a replacement before the eMMC is wiped.
+
+| Today (ChromeOS VT2) | After the install |
+| --- | --- |
+| Writing sticks with `dd` | The user's Windows PC (tool to be confirmed with the user) |
+| Getting images onto the Duet (`scp` into ChromeOS) | Downloaded on Windows, written to a stick there |
+| `duet-update.sh` (update, keep data) | The installer stick's **Update** mode |
+| Reading GBOS-LOGS (ext4) and uploading the logs | The installer stick's **Copy logs** mode, onto a partition Windows reads |
+| `dd` of `kern-a-permissive.bin` (back to permissive) | The installer stick's **Permissive** mode, or KERN-B on the eMMC |
+| `crossystem` (`dev_boot_usb=1`, set once) | Nothing: the setting lives in the firmware's storage and persists while developer mode stays on (to verify before the wipe) |
+| A ChromeOS recovery stick if all else fails | Same: Chromebook Recovery Utility on Windows |
+
+## The installer stick
+
+A separate, small stick image, written from Windows. depthcharge boots its kernel ("Boot from external disk"):
+our kernel with a tiny initramfs (static busybox, a static `cgpt`, and a small input reader). It shows a text menu
+on the screen, driven by the **volume keys and the power button** (no keyboard works outside ChromeOS until
+Bluetooth does).
+
+**Modes:**
+- **Install** (wipes the eMMC): writes the eMMC's partition table and Googlebook. Needs a deliberate long press.
+- **Update** (keeps data): writes KERN-A, vbmeta and super, and checks the eMMC's table first, as
+  `duet-update.sh` does.
+- **Copy logs:** the newest boots from the eMMC's GBOS-LOGS onto the stick's Windows-readable partition.
+- **Permissive:** boots the eMMC's next start with SELinux only logging (KERN-B, or a permissive KERN-A).
+- **Reboot / power off.**
+
+**Safety:**
+- It writes only to the non-removable eMMC: `mmcblk0`, type MMC, about 116 GiB. Never to anything on USB, never
+  to `mmcblk0boot*`.
+- It reads back what it wrote and compares it against the payload.
+
+**Its layout:**
+- KERN-A: the installer's kernel, the only bootable kernel partition.
+- The payload as raw partitions: Googlebook's KERN-A, vbmeta and super.
+  - super is about 5.7 GB, more than FAT32 allows in one file, and raw partitions let the installer read back
+    exactly what it wrote.
+  - The payload's kernel partition gets a non-kernel type (or priority 0), so depthcharge can never pick it.
+- **GBOS-INSTALL:** exFAT, Microsoft basic-data type, so Windows opens it. It holds a README and copied logs.
+
+## The eMMC layout
+
+Chosen once: changing it later would cost the user's data.
+
+| # | Name | Size | Notes |
+| --- | --- | --- | --- |
+| 1 | KERN-A | 64 MiB | Googlebook's kernel |
+| 2 | KERN-B | 64 MiB | permissive fallback now; later depthcharge's try/success fallback for updates |
+| 3 | vbmeta | 1 MiB | |
+| 4 | super | 12 GiB | room to grow (the stick's is 7 GiB) |
+| 5 | metadata | 16 MiB | |
+| 6 | userdata | the rest (~100 GiB) | sized at install time |
+| 7 | gbos_logs | 2 GiB | ext4, as on the stick |
+
+**Its own IDs:** a second fixed set of disk and partition GUIDs, never the stick's. depthcharge puts the booted
+KERN-A's GUID into `androidboot.boot_part_uuid`, and init builds `/dev/block/by-name` from the disk that holds it.
+With both disks attached, the same GUIDs on both would let init pick the wrong one. Init already handles MMC disks
+(AOSP's `boot_part_uuid` support); partition names come from the kernel, so `mmcblk0pN` needs nothing.
+
+## Booting after the install
+
+At the developer screen, choose "Boot from internal disk" (or wait: internal is developer mode's default).
+**Never choose "Enable OS verification":** that leaves developer mode, and then only a ChromeOS recovery stick boots.
+Test images still go on a stick ("Boot from external disk"). The separate IDs keep the two installs apart.
+
+Suspend (COMPAT #7) stays off on the first eMMC boots (the wake lock). Making it depend on the boot disk is a
+separate step, with the kukui port's suspend fixes.
+
+## Testing before the user wipes anything (QEMU)
+
+1. Enable `MMC_SDHCI_PCI` in our kernel (QEMU's `sdhci-pci`; the Duet has no PCI, so nothing binds there). A
+   blank QEMU `sd-card` then appears as `mmcblk0`.
+2. Boot the installer stick's image under QEMU, with our kernel and the blank target. A test mode on the kernel
+   command line picks the menu actions without emulating keys. Install.
+3. Boot Android from the target with **both** disks attached and the target's KERN-A GUID. Check that
+   `/dev/block/by-name` points at `mmcblk0`.
+4. Update mode over that install: the data stays.
+5. Copy logs: read the exFAT image on the host. (Android's FAT writes were lost in boots 5 and 6. This writer is
+   different, but prove it.)
+
+## Order
+
+The install gets a boot of its own: not the first enforcing boot, not SVS. Before it, the user backs up anything
+they need from ChromeOS, and checks they have a stick for a ChromeOS recovery image (made when needed).
+
+## Open questions for the user
+
+- Which Windows tool writes their sticks (Rufus, balenaEtcher, or Chromebook Recovery Utility)? That decides the
+  image format: none of them is known to take `.zst`.
+- Optional, later: GBB flags to skip the developer screen's 30 s wait. That needs write protection off (battery
+  disconnect on krane), so it's their call.
+- Windows offers to format the ext4 partitions on any of these sticks: always Cancel.

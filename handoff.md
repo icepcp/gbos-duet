@@ -435,8 +435,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   the drm\_hwcomposer `generic` backend with overlay planes. The kukui port's Mesa 25.3 build is a graft
   candidate.
 - [ ] Suspend: blocked on the live USB (wakelock in `gbos.rc`). Test on eMMC.
-- [ ] Install to eMMC, replacing ChromeOS:
-  - The same layout written to the eMMC, plus an installer that runs from the live USB.
+- [ ] Install to eMMC, replacing ChromeOS (approved by the user, Dec 7; design in `docs/emmc-install.md`):
+  - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
+    and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
+    before the wipe (the doc's table).
   - Developer mode stays on. Optionally set GBB flags (needs write protection off via SuzyQ/CCD) to skip the
     developer-mode screen and its 30 s delay, or sign with your own keys.
 - [ ] External display over USB-C (DP alt mode, any USB-C to HDMI adapter or dock): the IT6505 bridge and DPI are
