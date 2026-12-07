@@ -190,7 +190,9 @@ ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, w
 **Candidate image** (Dec 7 03:32 build, archived `build/out/archive/gbos-duet-usb-20261207-boot10rc.img.zst`):
 `.zst` sha256 `090c3912928e0e515c87d3c4923f1677454af0324db63d9a13e4628da4073b05`, `.img`
 `0bc306c72739a6bbe7377d8125715cd577312692e5feec9eb947d1844075ec4b`. Boot 9's results may add fixes (below) and
-a rebuild. Not announced yet.
+a rebuild. Not announced yet. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
+download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547388f9…/scripts/duet-update.sh`, full
+hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
 
 **Planned contents:**
 1. **adb closed on the Duet** (#1).
