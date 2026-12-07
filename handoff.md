@@ -321,6 +321,7 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | Serial ports (GKI) | `SERIAL_8250_RUNTIME_UARTS=0`: the 8250 core never registers, every MediaTek UART fails with -EINVAL, so no Bluetooth (its chip is on UART1) | `8250.nr_uarts=4` in `kernel/cmdline-duet.txt` |
 | Backlight | drm\_hwcomposer (`system:graphics`) can't write root-owned `/sys/class/backlight/*/brightness`; each failure drops a frame (black flash) | `gbos.rc` chowns `brightness` and `bl_power` at early-boot |
 | `find /` in a test shell | Walking `/proc` oopsed our kernel in `proc_map_files_readdir` (QEMU) and rebooted it | Search specific paths, never `/` |
+| Stick updates and Android's caches | Android notices a changed system only through the combined `ro.*.build.fingerprint` of all partitions (package parser cache, post-update work). Ours never changed, and some changed APKs keep 2009 mtimes | `rebuild.sh` tags vendor's fingerprint with a hash of system, system\_ext and product. A vendor-only change keeps the tag (WARM boots stay warm); a system change makes the next boot a post-update boot, in QEMU too |
 | Hardware features | The emulator's vendor declares and simulates a phone's hardware (fingerprint, cameras, UWB, vibrator, phone sensors), so setup offered fingerprint enrollment | `vendor.sh` step 3b: remove the simulations, `gbos-duet-hardware.xml` withdraws the rest; check with `pm list features` |
 | Native code in mica's apps | Mica's APKs bundle libraries built for ARMv8.2 that only load on some code paths, e.g. SystemUI's TFLite once Google's servers enable the back gesture's model (boot 7 crash loop). QEMU never reached it | `scripts/apk_isa_scan.sh` scans every library inside every APK; `isa_realhits.sh` separates code from data. Rerun it whenever mica's apps change. Fix by swapping in a same-version ARMv8.0 build (TFLite from Maven) |
 | Setup (online) | The device presents itself as a Dell mica on its factory build (`ro.build.fingerprint` from mica's product), so Google's checkin requires an update in setup that nothing here can install: an endless loop | `ro.setupwizard.require_network` removed from product (`graft.sh`): skip the network in setup, add Wi-Fi and the account afterwards |
@@ -344,7 +345,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   model such as HP quartz, already newer: 16560795 vs mica's 16471258). Deliver them **without wiping the stick's
   data**: rewrite only KERN-A and super, keep metadata and userdata (the fixed layout was made for this; same
   signing keys, so the data stays valid). Then a newer mica fingerprint may also end setup's required-update loop
-  online. Steps: (1) a data-keeping stick update from ChromeOS's VT2 (also saves the user from redoing setup on
+  online. Steps: (1) **done in boot 10:** `scripts/duet-update.sh`, a data-keeping stick update from ChromeOS's VT2 (also saves the user from redoing setup on
   every test image); (2) find how to discover newer recovery images; (3) later, KERN-A/KERN-B with depthcharge's
   own try/success flags, for updates from inside Googlebook with a fallback.
 
@@ -382,8 +383,11 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   HAL takes it over the mgmt socket; if unconfigured, set the address from the VPD (FINDINGS, "Boot 8 on the Duet").
 - [ ] Chrome on the Mali (boot 9: no Vulkan); brightness (boot 9: backlight chown): confirm on the Duet.
 - [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
-- [ ] Audio: the MT8183 machine driver is built in. Krane has no headphone jack: speaker and built-in mic only.
-  The mixer routes are in `notes/HARDWARE.md`; then the HAL's card/device in place of ranchu's.
+- [ ] Audio: routes and the mic link are in the boot 10 image (`gbos-audio.sh`, vendor.sh step 7; COMPAT #3). The
+  emulator's HAL opens card 0, device 0 for playback (DL1, which reaches the speaker once `I2S3_CH1/2 DL1_CH1/2` are
+  on) and for recording (no such capture device: `/dev/snd/pcmC0D0c` is made a link to `pcmC0D5c`, UL3, the DMIC
+  route). QEMU has no card. Check on the Duet: sound from the speaker, a recording; if the card isn't card 0
+  (a USB audio device at boot), the script reports it and sets nothing.
 - [ ] Sensors: cros-ec accelerometer/light are in the kernel (IIO). Needs a sensors HAL (the ranchu multihal is
   removed); the kukui port's IIO sub-HAL is a candidate.
 - [ ] GPU: Panfrost is in the kernel. Needs Mesa (GLES/Vulkan via PanVK) for Android, built for ARMv8.0, and
@@ -399,15 +403,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   DPI tops out at a 100 MHz pixel clock, so the kernel only offers modes up to 1080p30 / 720p60. Android side
   untested: drm\_hwcomposer hot-plug of a second display, and Googlebook's handling of it. No audio over it yet.
 - [ ] Trim RAM: zram tuning, preinstalled Google apps.
-- [ ] **adb has no authorization, and on the Duet it was on the Wi-Fi network (boot 8's logs, Dec 7). Boot 10.**
-  `ro.adb.secure=0` (the emulator's system\_ext), `/adb_keys` dangles, `ro.debuggable=1`: a connection gets root.
-  Our `androidboot.gbos.adbtcp` gate held (no `service.adb.tcp.port`, `gbos-net` never started), but adbd started
-  anyway (`sys.usb.config=adb`; the emulator's `ranchu-adb-start` sets `adb_enabled=1`) and, with no USB gadget,
-  fell back to tcp:5555 by itself, advertised by mDNS. Fix: on `ro.boot.gbos.adbtcp` != 1, keep adbd off or give it
-  no reachable listen address (`service.adb.listen_addrs`); verify in QEMU with `adbtcp` dropped from the command
-  line (nothing on :5555) and with it (adb as before). Gate on `adbtcp`, not `target`: `GUEST=usb` boots with
-  `target=duet` and needs adb as its fallback shell. Later, if the user wants adb on the Duet: `ro.adb.secure=1`
-  and their key. `docs/duet-usb.md` warns: home network only.
+- [x] **adb off the network on the Duet (boot 10 image, QEMU-checked Dec 7).** It had no authorization
+  (`ro.adb.secure=0`, `ro.debuggable=1`) and, on boots 6–9, listened on tcp:5555 over the Duet's Wi-Fi: with no USB
+  gadget adbd falls back to the network by itself. Now, without `androidboot.gbos.adbtcp=1`: USB config "none",
+  `ranchu-adb-start` (adb_enabled=1) doesn't run, and `service.adb.listen_addrs` is `vsock:5555`; with it (QEMU),
+  `tcp:5555,vsock:5555`. `run_qemu.sh ADBTCP=0` boots the Duet's way (use the serial shell then). Still open: real
+  keys (`ro.adb.secure=1`); vsock loopback lets local apps reach adbd if someone switches USB debugging on.
 - [x] Cleanup, done Dec 6 in `vendor.sh`: `init.ranchu.rc` started `vendor.dlkm_loader` at early-init even under
   our kernel (the Duet, and `GUEST=usb`). It tried the emulator kernel's modules from `/vendor/lib/modules` and
   `/system/lib/modules`, which all failed with "Exec format error" (`struct module` size mismatch), then aborted

@@ -42,12 +42,12 @@ Status words:
 
 | # | Feature | Status | Evidence | Next step |
 | --- | --- | --- | --- | --- |
-| 1 | **adb security** | **Open on the Duet: fix in boot 10** | `ro.adb.secure=0`, no keys, so a connection gets a root shell. COMPAT said "closed since boot 6", but boot 8's logs show adbd listening on tcp:5555 over Wi-Fi and advertising itself by mDNS: with no USB gadget, adbd falls back to the network port by itself, whatever our `adbtcp` gate says (FINDINGS, "Boot 8"). Boots 6–9 all have it: use Googlebook on your home network only | Boot 10: adbd off or unreachable on the Duet unless `androidboot.gbos.adbtcp=1` (QEMU keeps it) |
+| 1 | **adb security** | **Fixed in the boot 10 image** (QEMU-checked); open on the stick until then | `ro.adb.secure=0`, no keys, so a connection gets a root shell. COMPAT said "closed since boot 6", but boot 8's logs show adbd listening on tcp:5555 over Wi-Fi and advertising itself by mDNS: with no USB gadget, adbd falls back to the network port by itself, whatever our `adbtcp` gate says (FINDINGS, "Boot 8"). Boots 6–9 all have it: use Googlebook on your home network only. Boot 10, without `androidboot.gbos.adbtcp=1` (QEMU `ADBTCP=0`, as on the Duet): adbd stopped, USB config "none", `adb_enabled` 0, listen address vsock only, no TCP listening socket in the guest, and the host's `adb connect` fails. With `adbtcp=1` QEMU's adb works as before | Later, if adb on the Duet is wanted: `ro.adb.secure=1` and the user's key |
 | 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; boot 8's logs: SurfaceFlinger draws with "Mesa, Mali-G72 (Panfrost), OpenGL ES 3.1 Mesa 25.3.3") | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
-| 3 | **Speaker and microphone** | **Untested**, almost certainly not working; boot 9 has an optional sound check | The audio HAL is the emulator's (ranchu), and nothing sets the MT8183 mixer routes. Boot 8's logs: the kernel registered the card (`mt8183_mt6358_ts3a227_max98357`, card 0). The HAL opened playback on card 0 device 0 with no error (the Duet has that device, DL1), but the switches from DL1 to the speaker amp start off; a mic recording failed: "cannot open device (0) for card (0)", no capture device 0 on the Duet | Test the hardware path directly (routes + tone), then point a HAL at the card |
+| 3 | **Speaker and microphone** | **Untested**; boot 9 has an optional sound check (baseline); **routes in the boot 10 image** | The audio HAL is the emulator's (ranchu): it opens card 0, device 0 for both directions, nothing configurable. Boot 8's logs: the kernel registered the card (`mt8183_mt6358_ts3a227_max98357`, card 0); playback opened device 0 (DL1) with no error, but the switches from DL1 to the speaker amp start off; a recording failed, "cannot open device (0) for card (0)" (no capture device 0). Boot 10: `gbos-audio.sh` sets the speaker route (`I2S3_CH1/2 DL1_CH1/2`) and the DMIC route (`MTKAIF_DMIC` On, `Mic Type Mux` DMIC, `UL3_CH1/2 ADDA_UL_CH1/2`), and links the HAL's recording device 0 to the mic's device 5 (UL3, mono-capable). QEMU has no sound card: only checked that it runs and reports | Duet: play a sound, record with the Recorder app; logcat tag `gbos-audio`, info.txt "Audio:" |
 | 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
 | 5 | **Bluetooth** | **Broken**; fix in the boot 9 image (QEMU: driver ready, no controller there) | Boot 8: the user toggled it; the HAL aborted each time (`FD_SET: file descriptor -1`, 10 times) and the stack with it. No controller ever existed: the Bluetooth chip's UART failed to probe (`mt6577-uart 11003000.serial ... error -22`), because GKI's 8250 core has no ports (`SERIAL_8250_RUNTIME_UARTS=0`): it never registers, and every port gets -EINVAL. The modules weren't loaded either. Boot 9: `8250.nr_uarts=4`, `hci_uart` at early-boot, `/dev/rfkill` for the `bluetooth` user, `bluetooth.le.disable_apcf_extended_features=1` (the QCA6174A's vendor-command quirk; kukui port), `bt_vhci_forwarder` removed. QEMU: 4 ports, the modules load, the HAL opens rfkill and waits for `hci0` instead of aborting | Duet: "QCA setup on UART is completed", `hci0`, the HAL's "hci interface 0 found/ready", then the user's keyboard pairs. If the controller comes up without an address (unconfigured; the HAL only sees configured ones), set one from the VPD (`duet-logs.sh` now records where ChromeOS gets it) |
-| 6 | **Google sign-in, Play Store** | **Untested** | Setup reached on the Duet; not taken past it yet | Go through setup on the Duet |
+| 6 | **Google sign-in, Play Store** | **Works** (boot 8) | The user added their Google account and the Play Store opened, online for hours | – |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
 | 8 | **Auto-rotate, ambient light** | **Missing** | The kernel has the cros-ec IIO sensors; Android has no sensors HAL (the emulator's was removed). The features are declared (accelerometer, gyroscope, light; #27), the sensors not yet there | The kukui port's IIO sensors sub-HAL |
 | 9 | **Install to the eMMC** (replace ChromeOS) | **Missing** | Live USB only | After 1–8; installer plus the same partition layout on `mmcblk0` |
@@ -63,7 +63,7 @@ Status words:
 | 19 | **Hardware video decode** | **Missing** | Needs SCP firmware, MTK vcodec drivers and a Codec2 HAL | After GPU |
 | 20 | **Cameras** | **Missing** | No upstream driver in 6.12; the kukui port has them working on 6.18 with a backport | Late. Until then no camera is declared (#27): the emulator's virtual cameras are gone |
 | 21 | **Crash recovery (Rescue Party)** | Off on purpose | `persist.sys.disable_rescue=true` during bring-up | Turn back on before daily use |
-| 22 | **System updates** (A/B, OTA) | **Missing** | "Error getting bootctrl v1.0 module": no boot-control HAL. New versions come as new images. Setup's update check loops (#26) | After the eMMC install |
+| 22 | **System updates** (A/B, OTA) | **Missing**; **stick updates that keep the data** from boot 10 | "Error getting bootctrl v1.0 module": no boot-control HAL. New versions come as new images. Setup's update check loops (#26). From boot 10, `scripts/duet-update.sh` (ChromeOS VT2) writes only KERN-A, vbmeta and super and keeps setup, accounts and apps (QEMU: boot 9 with data → boot 10, data kept, post-update boot) | Newer Googlebook builds through it; A/B with a fallback after the eMMC install |
 | 23 | **The Duet's boot time** | **Low priority** (user, Dec 6) | About 3 min from the USB boot to setup on boot 5's first boot. The user is fine with it. The first boot compiles the boot image and apps, because mica's precompiled code targets the A55 and is dropped; a real Googlebook ships it precompiled | `boot_progress` from `GBOS-LOGS` records it anyway; precompiling for ARMv8.0 is shelved unless QEMU warm boots fall short |
 | 24 | **Logs on the stick** (`GBOS-LOGS`) | **Fixed** (boot 7 image) | Boots 5 and 6 lost every write made through the mounted FAT32 partition (cause unknown). Boot 7 made it ext4: the whole session survived, and every probe (start, boot completed, every 10 min, shutdown) read back "ok", on the stick's partition and in the `/metadata` copy | Boot 8's image drops the `/metadata` copy and the probes (one logger, not two) |
 | 25 | **SystemUI crash loop once online** (was "web pages flicker", boot 6) | **Fixed** (boot 8) | Boot 7: ~3 min after Wi-Fi connected, SystemUI died every ~2.5 s with SIGILL (`ldaprb`, ARMv8.3) in mica's TensorFlow Lite, when Google's servers enabled the back gesture's model. Boot 8 carries Maven Central's 2.11.0 (ARMv8.0) in `SystemUITitan.apk`. On the Duet, SystemUI loaded it (`nativeloader: Load .../SystemUITitan.apk!/lib/arm64-v8a/libtensorflowlite_jni.so`, online) and the same SystemUI process ran the whole ~8 h session | – |
@@ -183,13 +183,36 @@ looked under `/proc/device-tree`, a symlink `find` doesn't follow, so they alway
 **Recovery:** anything stuck for more than about 10 minutes: hold power for 10 s, start ChromeOS, do step 5 anyway.
 ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, without these three fixes).
 
-**After this, boot 10 (planned Dec 7):**
-1. **adb closed on the Duet** (#1, reopened: adbd listened on the Wi-Fi network on boots 6–8).
+**After this: boot 10**, below.
+
+## Boot 10 (prepared Dec 7, before boot 9's results): adb closed, updates that keep data, sound
+
+**Candidate image** (Dec 7 03:32 build, archived `build/out/archive/gbos-duet-usb-20261207-boot10rc.img.zst`):
+`.zst` sha256 `090c3912928e0e515c87d3c4923f1677454af0324db63d9a13e4628da4073b05`, `.img`
+`0bc306c72739a6bbe7377d8125715cd577312692e5feec9eb947d1844075ec4b`. Boot 9's results may add fixes (below) and
+a rebuild. Not announced yet.
+
+**Planned contents:**
+1. **adb closed on the Duet** (#1).
 2. **Boot 9's follow-ups:** if Bluetooth comes up without a usable address, set it from the VPD (a small tool);
    whatever the Chrome and brightness logs show.
-3. **A stick update that keeps setup and your account** (rewrites the kernel and system only). Aimed for boot 10,
-   only if QEMU shows the kept data still mounts and decrypts after the system is rewritten.
-4. **Speaker and microphone.**
+3. **The first stick update that keeps setup and the account** (#22): `duet-update.sh` over boot 9's stick,
+   instead of a full write.
+4. **Speaker and microphone** (#3).
+
+**QEMU results (Dec 7):** a copy of the saved first boot, on boot 9's image, booted (427 s), got three markers (a
+file in user storage, a global setting, a persistent property) and shut down cleanly. `duet-update.sh` then wrote
+boot 10 onto that disk through qemu-nbd (7233 MiB, read back and checked, 2 min). On raw images: the result is
+byte-identical to boot 10 up to the end of super and to boot 9 after it; an older layout (the 06:48 image) and a
+non-USB disk are refused. Then:
+- **Data kept:** all three markers there after the update; user storage unlocked.
+- **Android saw the update:** vendor fingerprint `16489338.ge1657a24`, the package cache replaced (it's keyed on
+  the combined fingerprint), 279 packages as before, `boot_completed` at 368 s.
+- **adb closed** with `ADBTCP=0`: adbd stopped, `persist.sys.usb.config` none, `adb_enabled` 0, listen
+  `vsock:5555`, no TCP listener, host `adb connect` fails. With `adbtcp=1`: adbd up on `tcp:5555,vsock:5555`.
+- **Audio:** `gbos-audio` ran and reported no MT8183 card (QEMU has none).
+- SystemUI hit one ANR during the post-update boot (TCG load), as QEMU does under load; no new tombstones.
+- Saved as the new warm snapshot (boot 10's post-update state).
 
 Later: newer Googlebook builds (the update plan in `handoff.md`), sensors (auto-rotate, auto-brightness), Dell's
 service apps, the frame-buffer size patch, and the hardware report.

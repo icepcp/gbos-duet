@@ -1013,3 +1013,45 @@ network time arrives; it's one boot.
   - Fix for boot 10, gated on `ro.boot.gbos.adbtcp` (not `target`: `GUEST=usb` QEMU boots with `target=duet` and
     needs adb on 127.0.0.1:5555 as its fallback shell). Boots 6–9 all have it; until boot 10 the user keeps
     Googlebook to the home network.
+
+## Boot 10 prepared: adb off the network, stick updates that keep data, speaker and mic (Dec 7)
+
+Built and QEMU-tested before boot 9's results (the user was away). Candidate image archived as
+`build/out/archive/gbos-duet-usb-20261207-boot10rc.img.zst` (sha256 in COMPAT.md, "Boot 10").
+
+- **adb.** Cause in "Boot 8 on the Duet" above. adbd 371899999 reads `service.adb.listen_addrs` (checked in the
+  binary from the APEX); a non-empty value replaces both `service.adb.tcp.port` and the no-USB fallback to tcp:5555.
+  `gbos.rc` sets it to `vsock:5555` in early-init and to `tcp:5555,vsock:5555` with `androidboot.gbos.adbtcp=1`;
+  at zygote-start (after `load_persist_props`, before AdbService reads it) `persist.sys.usb.config` becomes `none`,
+  or `adb` with adbtcp. `init.ranchu.rc`'s `ranchu-adb-start` (sets `adb_enabled=1` at boot completed) runs only
+  with adbtcp. Not chosen: a local abstract socket (any app could connect and get root with no keys) and vsock as
+  the only measure (the kernel has `VSOCKETS_LOOPBACK`). QEMU with `ADBTCP=0` (new in `run_qemu.sh`): adbd stopped,
+  usb config `none`, `adb_enabled` 0, no TCP listener in `/proc/net/tcp{,6}`, host `adb connect` fails. With
+  adbtcp: adbd running on `tcp:5555,vsock:5555`, adb works.
+- **Stick updates that keep data** (`scripts/duet-update.sh`). Partitions 1–3 (KERN-A, vbmeta, super) are
+  contiguous, 1 MiB to 7234 MiB; metadata, userdata and gbos\_logs follow. Every image since boot 7 has a
+  byte-identical GPT (checked on the archived boot 7, 8, 8b, 9 images; boot 5/6b and the 06:48 build differ). The
+  script reads the image's GPT from the `.zst`, compares the stick's entries (type, GUID, first/last sector, name;
+  not the attributes, where depthcharge keeps KERN-A's tries), streams the region once to hash it, once to write it,
+  and reads it back. Only coreutils, zstd and lsblk: ChromeOS has them.
+  - Why the fingerprint tag (`rebuild.sh`): `PackagePartitions.FINGERPRINT`, the digest of every partition's
+    `ro.<p>.build.fingerprint`, names the package parser cache directory and decides an upgrade boot. Ours stayed the
+    emulator's and Dell's whatever we changed, and within a cache the check is the APK's mtime (`st_mtime <` the
+    cache file's): mica APKs we don't touch keep 2009-01-01 mtimes. Vendor's (and odm's) fingerprint incremental now
+    ends in `.g` + 8 hex digits of a hash of the system, system\_ext and product manifests.
+  - QEMU test: the saved first boot, rebased onto the archived boot 9 image (`qemu-img rebase -u`), booted, got three
+    markers (`/data/media/0/Download/gbos-marker.txt`, a global setting, a persist property), shut down cleanly.
+    `duet-update.sh` over qemu-nbd wrote boot 10 (2 min, read back OK). Post-update boot without adbtcp:
+    `boot_completed` at 368 s, all three markers, package cache directory `a589831f…` replaced by `bb00dcf7…`, 279
+    packages. One SystemUI ANR (SelectionToolbar service, 62 s) under the post-update TCG load, killed and restarted;
+    no new tombstone. Saved as the warm snapshot.
+  - On raw images: the result equals boot 10 up to the end of super and boot 9 after it (`cmp`). The 06:48 image
+    (old layout) is refused at partition 1; a loop device without `GBOS_UPDATE_ANY_DISK=1` is refused as non-USB.
+- **Speaker and mic** (`gbos-audio.sh`). The emulator HAL (v7.1 ranchu) hard-codes card 0, device 0 for the
+  speaker and the built-in mic (no property or address in its strings). The Duet's FE order (machine driver):
+  0 Playback\_1/DL1, 1 DL2, 2 DL3, 3 Capture\_1/UL1, 4 UL2, 5 Capture\_3/UL3, 6 UL\_MONO\_1, 7 HDMI, 8 VOW. UL3 is
+  memif VUL2, which has a mono bit (`VUL2_DATA_SFT`) and 1–2 channels, so the HAL's 16 kHz mono capture fits.
+  Control names checked in the kernel source: `I2S3_CH1 DL1_CH1` (mt8183-dai-i2s.c), `UL3_CH1 ADDA_UL_CH1`
+  (mt8183-afe-pcm.c), `MTKAIF_DMIC` Off/On (mt8183-dai-adda.c), `Mic Type Mux` Idle/ACC/DMIC/… (mt6358.c). The
+  kukui LineageOS port uses AOSP's example AIDL HAL (also card 0, device 0) and sets no routes in its vendor.
+  tinymix here is the old syntax (`tinymix -D 0 '<name>' <value>`).
