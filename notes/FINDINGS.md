@@ -1141,6 +1141,24 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
   only ever gets short replies. Because that first power-on failed, `hci0` stays in setup: Android's mgmt index lists
   never show it, `gbos-btaddr` reported "no controller after 40 s", and the HAL, once the user turned Bluetooth on,
   waited at ~98% of a core (90% in the kernel), a busy loop.
+  - **The busy loop's mechanism (QEMU, Dec 7).** QEMU has no Bluetooth controller at all. There the emulator's HAL
+    (`android.hardware.bluetooth-service.default`) is stuck in `BluetoothHci::initialize` → `NetBluetoothMgmt::openHci`.
+    strace shows it calling `ppoll` (500 ms timeout), then `read`, over and over. Every read is the same 11 bytes:
+    Command Complete for Read Index List with 0 controllers. The HAL asks the kernel for the controller list again
+    as soon as an answer says "none", so the kernel answers at once and the timeout never paces it. It never sleeps:
+    voluntary context switches stayed at 16 while 289 involuntary ones piled up in 10 s. In QEMU, with load ~57, it
+    got ~7% of a CPU; on the Duet it took a core. (AOSP main's version waits in `poll(-1)` for an Index Added
+    event instead; this build differs.) It happens whenever the stack has asked the HAL to start and no `hci`
+    device exists:
+    - always in QEMU;
+    - on the Duet after Bluetooth setup has failed, or between gbos-bt.sh's tries, which unbind the serdev driver.
+  - **It also blocks every other call to the HAL.** The HAL has one binder thread, and that thread is the one
+    spinning. So `service list`, `dumpsys` and bug reports hang when they reach `IBluetoothHci/default` (and
+    `IHciProxy/default`). That was the `service list` hang in the QEMU enforcing runs. A check of every registered
+    service with a timeout found only those two hung; mica's newly named services answer at once.
+  - Proposed fix, after boot 11's results: start the HAL only once gbos-bt.sh has a working controller, instead of
+    at boot. Then no controller means no HAL, rather than a HAL spinning a core. Test first in QEMU how the Bluetooth
+    stack behaves with the HAL absent and Bluetooth switched on.
   - Compared with the kukui LineageOS port, whose Bluetooth works on this tablet (a Bluetooth mouse; their kernel is
     postmarketOS's 6.18.28): their krane sku176 DTB's UART and Bluetooth nodes are identical to ours (extracted from
     the FIT in their release image), their `rampatch_00440302.bin` and `nvm_00440302_i2s_eu.bin` are byte-identical to

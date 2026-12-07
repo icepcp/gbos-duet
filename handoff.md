@@ -379,9 +379,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
     Recheck it after any kernel config change.
   - Look at `lost` in the first `gbos-audit` line. Nonzero means the 64-entry backlog overflowed before
     `logd.ready`; then move the first trigger to `early-init`.
-  - Open question: in QEMU runs 3 and 4, `service list` hung after the first call. It's unclear whether that was
-    load or one of the newly registered services never answering. Test it on an idle warm boot, calling each
-    service's interface transaction with a timeout. Our scripts and the two mica HALs still run as `su`:
+  - `service list` hanging in QEMU: answered. The cause is the Bluetooth HAL, spinning in `initialize` with no
+    controller on its only binder thread. It's not one of mica's newly named services (notes/FINDINGS.md, Bluetooth
+    boot 10, "The busy loop's mechanism").
+- [ ] Bluetooth HAL: start it only once gbos-bt.sh has a working controller, so it can't spin a core or block binder
+  calls when there's none. Decide after boot 11's Bluetooth results. Test first in QEMU how the stack behaves with
+  the HAL absent. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
 - [ ] Optional: the CellBroadcastReceiver crash on boot (no modem) is harmless, but could be removed.
