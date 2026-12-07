@@ -1074,3 +1074,11 @@ Built and QEMU-tested before boot 9's results (the user was away). Candidate ima
   kernel boots). The saved file also held the update's KERN-A..super, which would have hidden later builds' system.
   Fixed: safe `qemu-img rebase` onto the image, then keep only clusters after super; a cold first boot made a new
   snapshot, which then booted clean.
+- **Bluetooth address step** (rc3). In case boot 9 shows hci0 unconfigured (btqca: chip address = NVM default, no
+  `local-bd-address` in the DT), `tools/gbos-btaddr.c` does what `btmgmt public-addr` does: on the mgmt control
+  channel it waits (up to 40 s) for index 0 in the configured or unconfigured index list, reads the config info, and
+  only if the public address is the missing option sends `SET_PUBLIC_ADDRESS` with `/sys/firmware/vpd/ro/
+  bluetooth_mac0` (colons or not; all-zero/all-ones refused) in bdaddr byte order. The kernel then re-registers the
+  controller as configured and powers it on (`set_public_address`: unpowered required, `hci_qca` provides
+  `set_bdaddr`). Static glibc build on the arm64 host (661 KB), ISA-clean. Output never contains the address. QEMU:
+  "no controller after 40 s"; the unconfigured path is untested (no BT in the host kernel, vhci has no `set_bdaddr`).

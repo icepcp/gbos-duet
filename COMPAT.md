@@ -46,7 +46,7 @@ Status words:
 | 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; boot 8's logs: SurfaceFlinger draws with "Mesa, Mali-G72 (Panfrost), OpenGL ES 3.1 Mesa 25.3.3") | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
 | 3 | **Speaker and microphone** | **Untested**; boot 9 has an optional sound check (baseline); **routes in the boot 10 image** | The audio HAL is the emulator's (ranchu): it opens card 0, device 0 for both directions, nothing configurable. Boot 8's logs: the kernel registered the card (`mt8183_mt6358_ts3a227_max98357`, card 0); playback opened device 0 (DL1) with no error, but the switches from DL1 to the speaker amp start off; a recording failed, "cannot open device (0) for card (0)" (no capture device 0). Boot 10: `gbos-audio.sh` sets the speaker route (`I2S3_CH1/2 DL1_CH1/2`) and the DMIC route (`MTKAIF_DMIC` On, `Mic Type Mux` DMIC, `UL3_CH1/2 ADDA_UL_CH1/2`), and links the HAL's recording device 0 to the mic's device 5 (UL3, mono-capable). QEMU has no sound card: only checked that it runs and reports | Duet: play a sound, record with the Recorder app; logcat tag `gbos-audio`, info.txt "Audio:" |
 | 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
-| 5 | **Bluetooth** | **Broken**; fix in the boot 9 image (QEMU: driver ready, no controller there) | Boot 8: the user toggled it; the HAL aborted each time (`FD_SET: file descriptor -1`, 10 times) and the stack with it. No controller ever existed: the Bluetooth chip's UART failed to probe (`mt6577-uart 11003000.serial ... error -22`), because GKI's 8250 core has no ports (`SERIAL_8250_RUNTIME_UARTS=0`): it never registers, and every port gets -EINVAL. The modules weren't loaded either. Boot 9: `8250.nr_uarts=4`, `hci_uart` at early-boot, `/dev/rfkill` for the `bluetooth` user, `bluetooth.le.disable_apcf_extended_features=1` (the QCA6174A's vendor-command quirk; kukui port), `bt_vhci_forwarder` removed. QEMU: 4 ports, the modules load, the HAL opens rfkill and waits for `hci0` instead of aborting | Duet: "QCA setup on UART is completed", `hci0`, the HAL's "hci interface 0 found/ready", then the user's keyboard pairs. If the controller comes up without an address (unconfigured; the HAL only sees configured ones), set one from the VPD (`duet-logs.sh` now records where ChromeOS gets it) |
+| 5 | **Bluetooth** | **Broken**; fix in the boot 9 image (QEMU: driver ready, no controller there) | Boot 8: the user toggled it; the HAL aborted each time (`FD_SET: file descriptor -1`, 10 times) and the stack with it. No controller ever existed: the Bluetooth chip's UART failed to probe (`mt6577-uart 11003000.serial ... error -22`), because GKI's 8250 core has no ports (`SERIAL_8250_RUNTIME_UARTS=0`): it never registers, and every port gets -EINVAL. The modules weren't loaded either. Boot 9: `8250.nr_uarts=4`, `hci_uart` at early-boot, `/dev/rfkill` for the `bluetooth` user, `bluetooth.le.disable_apcf_extended_features=1` (the QCA6174A's vendor-command quirk; kukui port), `bt_vhci_forwarder` removed. QEMU: 4 ports, the modules load, the HAL opens rfkill and waits for `hci0` instead of aborting | Duet: "QCA setup on UART is completed", `hci0`, the HAL's "hci interface 0 found/ready", then the user's keyboard pairs. If the controller comes up without an address (unconfigured; the HAL only sees configured ones), set one from the VPD (`duet-logs.sh` now records where ChromeOS gets it). Boot 10 (rc3): `gbos-btaddr` sets the address from the VPD only if the controller comes up unconfigured; info.txt "Bluetooth address step:" |
 | 6 | **Google sign-in, Play Store** | **Works** (boot 8) | The user added their Google account and the Play Store opened, online for hours | – |
 | 7 | **Sleep (suspend)** | **Missing** on purpose | Off on the live USB: deep suspend cuts the stick's power (kukui port) | Needs the eMMC install (#9) |
 | 8 | **Auto-rotate, ambient light** | **Missing**; **sensors HAL in the boot 10 image** (QEMU: comes up cleanly with no sensors) | The kernel has the cros-ec IIO sensors (accelerometer, gyroscope, light). Boot 10: the emulator's AIDL multihal with the kukui LineageOS port's IIO sub-HAL in place of ranchu's (taken from their vendor image at build time; ISA-clean, every symbol resolves), our own axis config (identity: the same 270-degree display frame as theirs), ueventd rules for the IIO nodes. QEMU has no EC: checked only that the service runs without restarts or tombstones and reports no sensors | Duet: turn it to portrait and back with auto-rotate on; dim the room with adaptive brightness on; info.txt "Sensors:" lists the IIO devices. A wrong rotation is a config change (axis map) |
@@ -187,19 +187,20 @@ ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, w
 
 ## Boot 10 (prepared Dec 7, before boot 9's results): adb closed, updates that keep data, sound
 
-**Candidate image** (Dec 7 04:17 build, "boot10rc2", archived
-`build/out/archive/gbos-duet-usb-20261207-boot10rc2.img.zst`): `.zst` sha256
-`ac3eff51965e797fe5e3d9f53db8fec2eb942d56ec6bf2f965659b371d4391a8`, `.img`
-`3d385a63c002d908b67351967aca2afd5084a9925891df2c8b05d60902b8307a`. It replaces the 03:32 rc1 (removed), which had
-everything but the sensors HAL; system is the same, so the update results below hold. Boot 9's results may add fixes
+**Candidate image** (Dec 7 05:37 build, "boot10rc3", archived
+`build/out/archive/gbos-duet-usb-20261207-boot10rc3.img.zst`): `.zst` sha256
+`f9eea0f2b3d76ea4de49e5c7f6636ffb4dd4781ca460a98d994c30b9bb07861b`, `.img`
+`fb322aa565e66ba0ab3dcfb1e77bfd7bb46f4cda5a99eba8e1f77241fa23540d`. rc1 (03:32) had items 1, 3, 4; rc2 (04:17) added
+the sensors HAL; rc3 the Bluetooth address step (both removed from the archive). System is the same in all three, so
+the update results below hold. Boot 9's results may add fixes
 (below) and a rebuild. Not announced yet. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
 download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547388f9…/scripts/duet-update.sh`, full
 hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
 
 **Planned contents:**
 1. **adb closed on the Duet** (#1).
-2. **Boot 9's follow-ups:** if Bluetooth comes up without a usable address, set it from the VPD (a small tool);
-   whatever the Chrome and brightness logs show.
+2. **Boot 9's follow-ups:** whatever the Chrome and brightness logs show. Already in: if Bluetooth comes up
+   without a usable address, `gbos-btaddr` sets it from the VPD (rc3; it does nothing to a configured controller).
 3. **The first stick update that keeps setup and the account** (#22): `duet-update.sh` over boot 9's stick,
    instead of a full write.
 4. **Speaker and microphone** (#3).
@@ -220,6 +221,10 @@ non-USB disk are refused. Then:
 - **Sensors (rc2):** a cold first boot of rc2 (1321 s, one boot) and a warm boot from it (379 s): the multihal
   with the kukui sub-HAL runs from its first start, no restarts, no tombstones, `dumpsys sensorservice`: "No Sensors
   on the device" (QEMU has no EC). Saved as the warm snapshot.
+- **Bluetooth address step (rc3):** `gbos-btaddr` (tools/gbos-btaddr.c, static, ISA-clean) starts after `hci_uart`
+  and reported "no controller after 40 s" (QEMU has no Bluetooth UART); warm boot clean, nothing else changed. The
+  unconfigured path can't run here (the build host's kernel has no Bluetooth; vhci can't take an address): its mgmt
+  encoding was checked against the kernel's `net/bluetooth/mgmt.c` and `mgmt.h`.
 - (The first warm snapshot saved after the update test was broken by `qemu_warm_save.sh`, not by the update: see
   handoff's gotchas. The update test itself ran on the intact chain.)
 

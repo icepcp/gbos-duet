@@ -250,6 +250,8 @@ on early-boot && property:ro.boot.gbos.target=duet
     # Bluetooth: QCA6174 on UART1 (serdev; needs 8250.nr_uarts on the command line). hci_uart brings bluetooth,
     # btqca and rfkill; btqca loads the rampatch and NVM from /vendor/firmware/qca when hci0 registers.
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
+    # If btqca leaves the controller unconfigured (no usable address), give it the VPD's (gbos-btaddr.sh, below)
+    start gbos-btaddr
     # Brightness: drm_hwcomposer (user system, group graphics) writes the backlight itself. Root-owned, every write
     # failed (EACCES, boot 8) and took the frame with it: a black flash per slider step, brightness unchanged.
     # The backlight is built in, and the composer (class hal) starts at boot, after this.
@@ -261,6 +263,13 @@ on early-boot && property:ro.boot.gbos.target=duet
 # Speaker and microphone (COMPAT.md #3): gbos-audio.sh, below. The audio HAL opens its streams on demand, later.
 on boot && property:ro.boot.gbos.target=duet
     start gbos-audio
+
+service gbos-btaddr /vendor/bin/gbos-btaddr.sh
+    user root
+    group root bluetooth net_admin
+    oneshot
+    disabled
+    seclabel u:r:su:s0
 
 service gbos-audio /vendor/bin/gbos-audio.sh
     user root
@@ -309,6 +318,24 @@ log "card [$card] after ${i}s: $ok of 6 routes set${bad:+, failed:$bad}; recordi
 setprop vendor.gbos.audio "card $card, routes $ok/6${bad:+ failed$bad}, mic $mic"
 EOF
 sudo chmod 755 $SV/bin/gbos-audio.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-audio.sh
+# Bluetooth address (COMPAT #5): tools/gbos-btaddr.c, built static here (the host is arm64; ARMv8.0-clean, checked
+# with unguarded.sh and isa_realhits.sh). btqca leaves the QCA6174 unconfigured if its address equals the NVM default
+# and the device tree has no local-bd-address (upstream krane has none); Android's HAL then never sees it and
+# Bluetooth switches itself off. Only in that case it sets the public address from the VPD (bluetooth_mac0) over
+# mgmt, as `btmgmt public-addr` would; a configured controller is left alone. It reports in one line, never the
+# address: logcat tag gbos-btaddr, vendor.gbos.bt (info.txt). The kukui port's Bluetooth works with the same NVM
+# and no such step, so most likely it reports "configured: nothing to do".
+gcc -static -Os -Wall -Werror -o $B/gbos-btaddr $HOME/gbos-duet/tools/gbos-btaddr.c
+sudo install -m 755 -o root -g root $B/gbos-btaddr $SV/bin/gbos-btaddr; rm -f $B/gbos-btaddr
+sudo tee $SV/bin/gbos-btaddr.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: run gbos-btaddr once hci_uart is loaded (scripts/vendor.sh step 7); waits up to 40 s for the controller
+r=$(/vendor/bin/gbos-btaddr 40); s=$?
+/system/bin/log -t gbos-btaddr -p i "$r (exit $s)"
+setprop vendor.gbos.bt "$r"
+EOF
+sudo chmod 755 $SV/bin/gbos-btaddr.sh
+for f in gbos-btaddr gbos-btaddr.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
 # 7b. Sensors (COMPAT #8: auto-rotate, auto-brightness). The emulator's AIDL multihal stays; it loads the sub-HALs
@@ -434,6 +461,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
+    echo "Bluetooth address step: [$(getprop vendor.gbos.bt)]"
     echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,3 /proc/asound/pcm 2>/dev/null | tr '\n' ';')"
     echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], $(dumpsys sensorservice 2>/dev/null | grep -m1 -E 'Total [0-9]+ h/w sensors|Sensor List:' )"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"

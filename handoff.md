@@ -381,7 +381,8 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
 - [ ] Bluetooth: firmware, `8250.nr_uarts=4`, the `hci_uart` load, the rfkill rule and the APCF property are in
   the boot 9 image (QEMU: the HAL waits for `hci0`). Check on the Duet that `hci0` comes up configured and the
-  HAL takes it over the mgmt socket; if unconfigured, set the address from the VPD (FINDINGS, "Boot 8 on the Duet").
+  HAL takes it over the mgmt socket. If it comes up unconfigured, boot 10's `gbos-btaddr` (tools/gbos-btaddr.c) sets
+  the address from the VPD (`bluetooth_mac0`) and reports in `vendor.gbos.bt`; it never logs the address.
 - [ ] Chrome on the Mali (boot 9: no Vulkan); brightness (boot 9: backlight chown): confirm on the Duet.
 - [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
 - [ ] Audio: routes and the mic link are in the boot 10 image (`gbos-audio.sh`, vendor.sh step 7; COMPAT #3). The
