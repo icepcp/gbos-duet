@@ -1,9 +1,10 @@
 #!/bin/bash
-# sources.sh [deps|fetch|unpack|mount|all]: get the three source images and mount them read-only where the
+# sources.sh [deps|fetch|tools|unpack|mount|all]: get the three source images and mount them read-only where the
 # build scripts expect them. Idempotent: every step skips work whose output already exists, so after a host
 # reboot `scripts/sources.sh mount` (or `all`) just re-creates the loop mounts.
 #   deps    apt packages for the whole pipeline incl. kernel build + ChromeOS signing (Ubuntu 22.04, arm64 host)
 #   fetch   download into dl/ and verify the pinned checksums (~10.7 GB of zips, plus the Duet Wi-Fi firmware)
+#   tools   build secilc 3.10 into build/host/selinux (sepolicy.sh compiles the SELinux policy with it)
 #   unpack  mica.raw, super partitions, emulator ramdisk.cpio, Cuttlefish vendor + Vulkan/runtime APEX payloads
 #   mount   /mnt/gb/*, /mnt/emu/*, /mnt/emu/rt, /mnt/cf/{vendor,vk}
 set -euo pipefail
@@ -15,7 +16,7 @@ deps() {
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm zipalign qemu-utils android-sdk-libsparse-utils \
     adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip zip e2fsprogs \
     build-essential clang lld llvm bc flex bison libssl-dev libelf-dev u-boot-tools device-tree-compiler \
-    vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev   # + rustc/bindgen: scripts/kernel.sh toolchain
+    vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev selinux-utils python3-setools   # + rustc/bindgen: scripts/kernel.sh toolchain
   [ -s ~/.android/adbkey.pub ] || { mkdir -p ~/.android; adb start-server; adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; }
 }
 
@@ -56,6 +57,25 @@ fetch() {
   mkdir -p $D/tflite
   get https://repo1.maven.org/maven2/org/tensorflow/tensorflow-lite/2.11.0/tensorflow-lite-2.11.0.aar \
       $D/tflite/tensorflow-lite-2.11.0.aar sha256sum 8602e9f3d16d633f27e7f4873c1f236489c923e347a22ab5fa4194b35852d9ca
+  # SELinux userspace 3.10 (libsepol LGPL-2.1, secilc BSD-2): the policy compiler. Ubuntu's secilc (3.3) can't
+  # read this policy's netlink extended permissions.
+  mkdir -p $D/selinux
+  for c in libsepol:d555586797fa9f38344496d2a7ec1147b6caaf3fcc44c42d8d5173edd7a79a71 \
+           secilc:6658071d6f1044184d3973062a798187537ae1c3ddb4c31afd417df333316c10; do
+    get https://github.com/SELinuxProject/selinux/releases/download/3.10/${c%%:*}-3.10.tar.gz $D/selinux/${c%%:*}-3.10.tar.gz \
+        sha256sum ${c#*:}
+  done
+}
+
+tools() { # secilc 3.10, linked statically against libsepol 3.10 (its own Makefile wants installed headers)
+  local T=$ROOT/build/host/selinux
+  if [ -x $T/secilc ]; then echo "ok $T/secilc"; return; fi
+  rm -rf $T; mkdir -p $T
+  tar -xzf $D/selinux/libsepol-3.10.tar.gz -C $T; tar -xzf $D/selinux/secilc-3.10.tar.gz -C $T
+  make -s -C $T/libsepol-3.10/src libsepol.a -j"$(nproc)" >/dev/null
+  mkdir -p $T/inc; cp -r $T/libsepol-3.10/include/sepol $T/inc/; cp -r $T/libsepol-3.10/cil/include/cil $T/inc/sepol/
+  gcc -O2 -I$T/inc -o $T/secilc $T/secilc-3.10/secilc.c $T/libsepol-3.10/src/libsepol.a   # <sepol/cil/cil.h>
+  echo "built $T/secilc"
 }
 
 unpack() {
@@ -107,7 +127,7 @@ mounts() {
 }
 
 case "${1:-all}" in
-  deps) deps;; fetch) fetch;; unpack) unpack;; mount) mounts;;
-  all) deps; fetch; unpack; mounts;;
-  *) sed -n '2,8p' "$0"; exit 1;;
+  deps) deps;; fetch) fetch;; tools) tools;; unpack) unpack;; mount) mounts;;
+  all) deps; fetch; tools; unpack; mounts;;
+  *) sed -n '2,9p' "$0"; exit 1;;
 esac

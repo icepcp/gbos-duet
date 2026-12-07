@@ -2,6 +2,8 @@
 # rebuild.sh: repack staged partitions (stage/<p> -> parts/<p>.img for each staged dir) and the disk.
 set -euo pipefail
 B=~/gbos-duet/build; cd $B; mkdir -p parts
+# SELinux: the shipped policy is the staged CILs compiled, and every staged file has its file_contexts label
+~/gbos-duet/scripts/sepolicy.sh check
 # system_dlkm is not staged: reuse the emulator's image as-is (kernel modules match kernel-ranchu)
 [ -s parts/system_dlkm.img ] || cp ~/gbos-duet/dl/emu/arm64-v8a/super/system_dlkm.img parts/system_dlkm.img
 # A partition is repacked only when its staged tree changed: names, types, sizes, mtimes, modes, owners, links and

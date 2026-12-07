@@ -23,6 +23,9 @@ sudo rm -rf $S/product/etc/selinux; sudo cp -a /mnt/emu/product/etc/selinux $S/p
 # (mica sets ro.setupwizard.require_network=any, which takes the skip away.)
 sudo sed -i '/^ro\.setupwizard\.require_network=/d' $S/product/etc/build.prop   # (sed -i drops the label: put it back)
 sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/product/etc/build.prop; sudo touch -r $MP/etc/build.prop $S/product/etc/build.prop
+# product: mica's Qualcomm display script (init.qti.display.rc starts it at post-fs-data). Its domain doesn't exist
+# in this policy, and the Duet has no Qualcomm display.
+sudo rm -f $S/product/etc/init/init.qti.display.rc $S/product/bin/init.qti.display.sh
 echo "== system_ext: swap AOSP shell for Googlebook shell"
 for a in SystemUI Launcher3QuickStep Settings GoogleSdkSetup; do sudo rm -rf $S/system_ext/priv-app/$a; done
 for a in SystemUITitan SettingsGoogle NexusLauncherRelease SetupWizardDesktopPrebuilt_cl3b ChromePrewarm FauResetPreferences \
@@ -32,7 +35,8 @@ for a in SystemUITitan SettingsGoogle NexusLauncherRelease SetupWizardDesktopPre
 for a in DesktopRepairModeResources DisplayCaptureService PersistentBackgroundServices-desktop PowerOffAlarm; do sudo cp -a $MSE/app/$a $S/system_ext/app/; done
 sudo mkdir -p $S/system_ext/overlay; sudo cp -a $MSE/overlay/. $S/system_ext/overlay/
 for d in permissions sysconfig default-permissions; do
-  [ -d $MSE/etc/$d ] || continue; sudo mkdir -p $S/system_ext/etc/$d
+  [ -d $MSE/etc/$d ] || continue
+  [ -d $S/system_ext/etc/$d ] || { sudo mkdir $S/system_ext/etc/$d; sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/etc/$d; }
   for f in $MSE/etc/$d/*; do case $(basename $f) in *qti*|*qualcomm*|*qcom*|*ims*|*cne*) continue;; esac; sudo cp -a $f $S/system_ext/etc/$d/; done
 done
 echo "== system_ext: super-partition-utils lazy HAL"
@@ -40,10 +44,62 @@ echo "== system_ext: super-partition-utils lazy HAL"
 # ServiceManager.waitForService("com.google.android.desktop.ISuperPartitionUtils/default"). Rust, ARMv8.0-clean.
 sudo cp -a $MSE/bin/hw/com.google.android.desktop.super-partition-utils $S/system_ext/bin/hw/
 sudo cp -a $MSE/etc/init/super-partition-utils.rc $S/system_ext/etc/init/
-# mica's file label super_partition_utils_exec has no domain transition in the emulator policy (see vendor.sh step 5)
+# It runs as su. Our policy has no super_partition_utils_exec (mica's file label): that would leave the file unlabeled
+# to the kernel, which init may not execute when enforcing. system_file is what our file_contexts give it.
 sudo sed -i '/^service /a\    seclabel u:r:su:s0' $S/system_ext/etc/init/super-partition-utils.rc
+for f in etc/init/super-partition-utils.rc bin/hw/com.google.android.desktop.super-partition-utils; do   # (sed -i drops the label)
+  sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/$f; done
 sudo cp -a $MSE/etc/vintf/manifest/com.google.android.desktop.super-partition-utils.xml $S/system_ext/etc/vintf/manifest/
 sudo cp -a /mnt/gb/system_a/system/lib64/libsuper_partition_utils_aidl_V1.dylib.so $S/system/system/lib64/
+echo "== system: VINTF entries for mica's system_server services"
+# servicemanager refuses to register a VINTF-stable interface that no manifest declares ("Could not find ... in
+# the VINTF manifest"). mica's system_server registers three: IDrmNetworkService, IVideoChatManager and ISnapshot
+# (+ IAqueduct, in the same file). The emulator's system manifest lacks them, so every boot so far failed to add
+# them, hidden behind an SELinux denial until sepolicy/gbos.cil gave them types (QEMU enforcing, Dec 7).
+# mica's fourth fragment, manifest_gscd.xml, is for its security-chip daemon, which this system doesn't have.
+for f in com.android.desktop.drm_network com.android.desktop.video_chat com.google.android.snapshot; do
+  sudo cp -a /mnt/gb/system_a/system/etc/vintf/manifest/$f.xml $S/system/system/etc/vintf/manifest/; done
+echo "== system_ext: gbos-system.rc (settings only the system side's init may make)"
+# SELinux keeps vendor_init (vendor's .rc files, vendor build.prop) from setting system properties or holding wake
+# locks. In permissive mode it only logged that (Duet boot 10); enforcing, these would silently not happen.
+sudo tee $S/system_ext/etc/init/gbos-system.rc >/dev/null <<'RC'
+# gbos-duet: settings made by init itself, because vendor_init may not make them (SELinux). From graft.sh.
+on early-init && property:ro.boot.gbos.target=duet
+    # Desktop window shadows are a GPU pass of ~24 ms on the Mali-G72: the 60 Hz panel would get every other frame
+    # (the kukui port's measurement; it turns them off the same way).
+    setprop persist.wm.debug.desktop_use_window_shadows false
+    # The QCA6174A answers the APCF vendor query (LE_ADV_FILTER) with a truncated opcode and the Bluetooth stack
+    # aborts (the kukui LineageOS port; trogdor's sets it too)
+    setprop bluetooth.le.disable_apcf_extended_features 1
+
+# adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
+# unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).
+# On boots 6-9 the Duet's adbd listened on tcp:5555 over Wi-Fi and advertised itself by mDNS: the emulator's
+# defaults switch adb on (persist.sys.usb.config=adb, ranchu-adb-start's adb_enabled=1), and with no USB gadget
+# (the Duet's port is host-only) adbd falls back to tcp:5555 by itself, whatever service.adb.tcp.port says.
+# So, without adbtcp=1: adb stays off (the default USB config "none"; ranchu-adb-start runs only with adbtcp=1, vendor.sh step 3),
+# and if someone switches USB debugging on, adbd listens on vsock only, never on a network. (The kernel has vsock
+# loopback, so apps could still reach that; real keys are the later fix, handoff.md.)
+on early-init
+    setprop service.adb.listen_addrs vsock:5555
+
+on early-init && property:ro.boot.gbos.adbtcp=1
+    setprop service.adb.listen_addrs tcp:5555,vsock:5555
+
+# After load_persist_props (post-fs-data), before system_server's AdbService reads it; it overrides a value persisted
+# by an earlier build on the same stick (data-keeping updates) and the system build.prop's default (adb).
+on zygote-start
+    setprop persist.sys.usb.config none
+
+on zygote-start && property:ro.boot.gbos.adbtcp=1
+    setprop persist.sys.usb.config adb
+
+# Live USB: never enter system suspend. Suspend/resume can power-cycle USB, and the stick holds every partition.
+# (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
+on boot && property:ro.boot.gbos.target=duet
+    write /sys/power/wake_lock gbos-no-suspend
+RC
+sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/etc/init/gbos-system.rc
 echo "== re-sign build-key APKs with AOSP test keys"
 declare -A MAP=([301aa3cb08113450]=platform [a4ed98934a2e64a7]=platform [6cecc50e34ae31bf]=testkey [d7756fd7771f570a]=testkey
                 [6e433e476ed0789c]=shared [781d7764dd7b9d35]=media)

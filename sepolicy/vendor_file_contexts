@@ -1,0 +1,21 @@
+
+# gbos-duet (sepolicy/vendor_file_contexts, appended by scripts/sepolicy.sh; types in sepolicy/gbos.cil)
+/vendor/bin/gbos-[a-z]+(\.sh)?	u:object_r:gbos_exec:s0
+/vendor/bin/hw/vendor\.google\.desktop\.vpd_executor\.vpd-executor	u:object_r:vpd_executor_exec:s0
+# Loaded into every process that draws (Mesa and minigbm): libui and what it needs from /vendor
+/vendor/lib64/libgallium_dri\.so	u:object_r:same_process_hal_file:s0
+/vendor/lib64/libui\.so	u:object_r:same_process_hal_file:s0
+/vendor/lib64/android\.hardware\.graphics\.allocator@[234]\.0\.so	u:object_r:same_process_hal_file:s0
+/vendor/lib64/libaconfig_storage_read_api_cc\.so	u:object_r:same_process_hal_file:s0
+/vendor/lib64/hw/vulkan\.pastel\.so	u:object_r:same_process_hal_file:s0
+/vendor/firmware/(ath10k|qca)(/.*)?	u:object_r:gbos_firmware_file:s0
+# card0 is Panfrost (the Mali), card1 mediatek-drm (the display)
+/dev/dri(/.*)?	u:object_r:gpu_device:s0
+/dev/rfkill	u:object_r:gbos_rfkill_device:s0
+# QEMU's serial console (run_qemu.sh: the PL011; the Duet's is ttyS0, serial_device already)
+/dev/ttyAMA[0-9]*	u:object_r:serial_device:s0
+# The stick's partitions. ueventd labels a node by its best-matching link, and makes by-name links only for
+# the boot disk (androidboot.boot_part_uuid), so another USB disk is never mistaken for one of these.
+/dev/block/by-name/super	u:object_r:super_block_device:s0
+/dev/block/by-name/metadata	u:object_r:metadata_block_device:s0
+/dev/block/by-name/userdata	u:object_r:userdata_block_device:s0

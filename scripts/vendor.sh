@@ -47,7 +47,7 @@ sudo rm -f $SV/bin/bt_vhci_forwarder
 sedl '/^service bt_vhci_forwarder /,/^$/d' $SV/etc/init/hw/init.ranchu.rc
 if sudo grep -q bt_vhci_forwarder $SV/etc/init/hw/init.ranchu.rc; then echo "bt_vhci_forwarder still in init.ranchu.rc" >&2; exit 1; fi
 # ranchu-adb-start (at boot completed) sets adb_enabled=1 ("enables Adb-over-USB which is wrong but this is all we
-# have", its own comment): only where adb is wanted, androidboot.gbos.adbtcp=1 (gbos.rc, step 7, COMPAT.md #1).
+# have", its own comment): only where adb is wanted, androidboot.gbos.adbtcp=1 (gbos-system.rc, graft.sh; COMPAT.md #1).
 sedl 's/^on sys-boot-completed-set$/on sys-boot-completed-set \&\& property:ro.boot.gbos.adbtcp=1/' $SV/etc/init/hw/init.ranchu.rc
 sudo grep -q '^on sys-boot-completed-set && property:ro.boot.gbos.adbtcp=1$' $SV/etc/init/hw/init.ranchu.rc
 
@@ -134,16 +134,16 @@ sudo rm -f $SV/etc/init/hwc3.rc $SV/etc/vintf/manifest/hwc3.xml
 #    "client" backend: SurfaceFlinger composes everything (SwiftShader) into one buffer on the primary plane, as
 #    ranchu's client mode did. Overlay planes on mediatek-drm come later, with real GPU composition.
 echo "vendor.hwc.backend_override=client" | sudo tee -a $SV/build.prop >/dev/null
-#    Rescue Party off while bringing up hardware. On a userdebug system it only stays off while a USB gadget is
-#    connected, and the Duet has none (host-only port). A crash loop (a HAL that keeps dying, say) would end in
-#    "reboot recovery" + wipe prompt, which on a Chromebook is just a reboot: the boot is lost, and with it the
-#    adb session and logcat that would show the crash. The kukui LineageOS port hit exactly this on krane.
-echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
+#    Rescue Party stays off (persist.sys.disable_rescue=true): the emulator's system_ext build.prop sets it.
+#    Without it, a crash loop (a HAL that keeps dying, say) would end in "reboot recovery" + wipe prompt, which on
+#    a Chromebook is just a reboot, and the logs that would show the crash would be lost. The kukui LineageOS
+#    port hit exactly this on krane. (We set it here too until Dec 7, but vendor's build.prop may not set
+#    system properties: SELinux denied it, harmlessly.)
 
 # 7. Real hardware (Duet), harmless under QEMU. Kernel command line says which: androidboot.gbos.target=qemu|duet.
 #    - USB Ethernet: declare the feature so EthernetService runs DHCP on eth* (a USB-C hub's NIC carries adb
 #      while the Duet's only port holds the USB stick). service.adb.tcp.port is set only with
-#      androidboot.gbos.adbtcp=1, which only run_qemu.sh passes (gbos.rc below). That alone does NOT keep network
+#      androidboot.gbos.adbtcp=1, which only run_qemu.sh passes (gbos-system.rc, graft.sh). That alone does NOT keep network
 #      adb off on the Duet: with no USB gadget, adbd falls back to tcp:5555 by itself (boot 8). Fix: boot 10.
 #    - Wi-Fi: QCA6174 on SDIO. ath10k + cfg80211/mac80211 are modules of our kernel (kernel.sh), loaded once
 #      /vendor/firmware (set as firmware path in init.ranchu.rc early-init) is mounted. Firmware and the Duet's
@@ -198,7 +198,7 @@ sudo mkdir -p $SV/firmware/qca
 sudo cp ~/gbos-duet/dl/fw/qca/rampatch_00440302.bin $SV/firmware/qca/
 sudo cp ~/gbos-duet/dl/fw/qca/nvm_00440302_i2s_eu.bin $SV/firmware/qca/
 echo "/dev/rfkill               0660   bluetooth  bluetooth" | sudo tee -a $SV/etc/ueventd.rc >/dev/null
-echo "bluetooth.le.disable_apcf_extended_features=1" | sudo tee -a $SV/build.prop >/dev/null
+#    (bluetooth.le.disable_apcf_extended_features=1 is set on the system side: graft.sh, gbos-system.rc)
 KM=$(ls -d ~/gbos-duet/kernel/out/modules/lib/modules/* 2>/dev/null | head -1)
 if [ -n "$KM" ]; then   # flat copy of our kernel's modules + a modules.dep with bare names, for modprobe -d
   sudo mkdir -p $SV/lib/modules/gbos
@@ -221,33 +221,11 @@ on early-init
 
 # The Duet boots with loglevel=7 so that pstore's console record (and the panel) carry the whole kernel boot and
 # first-stage init. Once Android proper starts, warnings only: init and SELinux (permissive) would flood the console.
-# adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
-# unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).
-# On boots 6-9 the Duet's adbd listened on tcp:5555 over Wi-Fi and advertised itself by mDNS: the emulator's
-# defaults switch adb on (persist.sys.usb.config=adb, ranchu-adb-start's adb_enabled=1), and with no USB gadget
-# (the Duet's port is host-only) adbd falls back to tcp:5555 by itself, whatever service.adb.tcp.port says.
-# So, without adbtcp=1: adb stays off (the default USB config "none"; ranchu-adb-start runs only with adbtcp=1, step 3),
-# and if someone switches USB debugging on, adbd listens on vsock only, never on a network. (The kernel has vsock
-# loopback, so apps could still reach that; real keys are the later fix, handoff.md.)
-on early-init
-    setprop service.adb.listen_addrs vsock:5555
-
-on early-init && property:ro.boot.gbos.adbtcp=1
-    setprop service.adb.listen_addrs tcp:5555,vsock:5555
-
-# After load_persist_props (post-fs-data), before system_server's AdbService reads it; it overrides a value persisted
-# by an earlier build on the same stick (data-keeping updates) and the system build.prop's default (adb).
-on zygote-start
-    setprop persist.sys.usb.config none
-
-on zygote-start && property:ro.boot.gbos.adbtcp=1
-    setprop persist.sys.usb.config adb
+# adb (COMPAT.md #1) is kept off the network by system_ext's gbos-system.rc (graft.sh): vendor_init may not set
+# its properties (SELinux).
 
 on early-init && property:ro.boot.gbos.target=duet
     write /proc/sys/kernel/printk 4
-    # Desktop window shadows are a GPU pass of ~24 ms on the Mali-G72: the 60 Hz panel would get every other frame
-    # (the kukui port's measurement; it turns them off the same way).
-    setprop persist.wm.debug.desktop_use_window_shadows false
 
 on early-boot && property:ro.boot.gbos.target=duet
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos cfg80211 mac80211 ath10k_sdio
@@ -283,12 +261,15 @@ service gbos-audio /vendor/bin/gbos-audio.sh
     disabled
     seclabel u:r:su:s0
 
-# Live USB: never enter system suspend. Suspend/resume can power-cycle USB, and the stick holds every partition.
-# (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
-on boot && property:ro.boot.gbos.target=duet
-    write /sys/power/wake_lock gbos-no-suspend
+# Permissive boots: the kernel passes every SELinux denial on to logd, which would allow 5 a second (gbos-audit.c)
+on property:logd.ready=true && property:ro.boot.selinux=permissive
+    exec_background u:r:su:s0 -- /vendor/bin/gbos-audit
 RC
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos.rc
+# tools/gbos-audit.c: lifts the kernel's audit rate limit on permissive boots, so the logs list every denial the
+# policy would enforce (Duet boot 10 lost 814 of them). Static, like gbos-btaddr below.
+gcc -static -Os -Wall -Wextra -Werror -o $B/gbos-audit $HOME/gbos-duet/tools/gbos-audit.c
+sudo install -m 755 -o root -g root $B/gbos-audit $SV/bin/gbos-audit; rm -f $B/gbos-audit
 # Speaker and microphone. The audio HAL is the emulator's (android.hardware.audio@7.1-impl.ranchu), which opens card 0,
 # device 0 for playback and for recording; nothing in it is configurable. On the Duet (mt8183_mt6358_ts3a227_max98357,
 # built in, card 0) device 0 is DL1 ("Playback_1"), so playback reaches the card, but the switches from DL1 to the
@@ -574,6 +555,13 @@ dmesg -w > $D/kernel.txt 2>&1 &
     sens=$(dumpsys sensorservice 2>/dev/null | grep -E '\| *type: android\.sensor\.' | sed -E 's/^[^)]*\) *//; s/ *\|.*type: android\.sensor\.([a-z_.]*).*/ (\1)/' | sort -u | tr '\n' ';')
     echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [${sens:-none}]"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
+    # SELinux (COMPAT #12): the labels sepolicy/ gives, as the device sees them; the wakeup sources' devices, which
+    # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
+    echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
+      /dev/block/by-name/userdata /sys/class/backlight/*/brightness /sys/devices/platform/soc/13040000.gpu/uevent \
+      /sys/bus/iio/devices/iio:device*/name /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 | awk '{print $1, $NF}' | tr '\n' ';')"
+    echo "Wakeup sources' devices: $(for w in /sys/class/wakeup/*; do readlink -f $w; done 2>/dev/null | sed 's#^/sys##; s#/wakeup/wakeup[0-9]*$##' | sort -u | tr '\n' ' ')"
+    echo "Audit: $(dmesg | grep 'gbos-audit:' | sed 's/^\[[ 0-9.]*\] //' | tr '\n' ';') last kernel count: $(dmesg | grep -o 'audit_lost=[0-9]*' | tail -1)"
   } >> $D/info.txt
   ) &
 # gbos-bt's tries can outlast boot (up to ~6 minutes): append them once it's done (or after 10 minutes)
@@ -598,7 +586,8 @@ done
 EOF
 sudo chmod 755 $SV/bin/gbos-logsave.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-logsave.sh
 #    Started in "on init", right after the system's init.rc has started logd and mounted pstore, so it covers a boot
-#    that dies before /data is mounted; started again at post-fs-data and boot completed in case it died (boot 5). su like the other gbos services (no policy of our own yet; permissive).
+#    that dies before /data is mounted; started again at post-fs-data and boot completed in case it died (boot 5). su like
+#    the other gbos services: init may execute it (gbos_exec, sepolicy/gbos.cil), and su is permissive on this system.
 sudo tee $SV/etc/init/gbos-logsave.rc >/dev/null <<'EOF'
 service gbos-logsave /vendor/bin/gbos-logsave.sh
     user root
@@ -660,6 +649,12 @@ for f in egl/libEGL_mesa.so egl/libGLESv1_CM_mesa.so egl/libGLESv2_mesa.so libga
   sudo install -m 644 -o root -g root $KV/$f $SV/lib64/$f
   sudo setfattr -n security.selinux -v u:object_r:same_process_hal_file:s0 $SV/lib64/$f
 done
+# 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
+#    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the
+#    labels set by hand above. rebuild.sh checks all four partitions' labels before packing.
+#    Settings that vendor_init may not make are in system_ext's gbos-system.rc (graft.sh): the adb properties, the
+#    window-shadows and APCF switches, the no-suspend wake lock.
+$HOME/gbos-duet/scripts/sepolicy.sh compile
 unlabeled=$(sudo find $SV ! -type l ! -exec sh -c 'getfattr -n security.selinux "$1" >/dev/null 2>&1' _ {} \; -print)
 [ -z "$unlabeled" ] || { echo "staged vendor files without an SELinux label:" >&2; echo "$unlabeled" >&2; exit 1; }
 echo "vendor staged: $SV"

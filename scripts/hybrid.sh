@@ -4,6 +4,7 @@ set -euo pipefail
 S=~/gbos-duet/build/stage/system/system; M=/mnt/gb/system_a/system; K=~/gbos-duet/keys
 # 1. framework jars + framework-res from mica; drop ALL preopt (mica's is cortex-a55 code, emu's mismatches new jars)
 sudo rm -rf $S/framework; sudo mkdir -p $S/framework
+sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/framework   # (a new dir has no label; boot 10: zygote and ~20 more domains denied)
 for f in $(sudo ls $M/framework); do case $f in arm64|arm|oat|*.vdex|*.vdex.fsv_meta|*.oat|*.art|*.prof) ;; *) sudo cp -a $M/framework/$f $S/framework/;; esac; done
 sudo find $S/framework -name '*.fsv_meta' -delete
 # 2. classpath config from mica (adds desktop-services.jar, GameControlsInputProcessorLib.jar)

@@ -1,0 +1,13 @@
+
+# gbos-duet (sepolicy/vendor_property_contexts): read by Mesa and minigbm in every process that draws
+vendor.mesa.            u:object_r:vendor_gbos_graphics_prop:s0
+vendor.minigbm.         u:object_r:vendor_gbos_graphics_prop:s0
+# mica's desktop and display properties (types in sepolicy/gbos.cil)
+vendor.display.                       u:object_r:vendor_display_prop:s0
+ro.vendor.display.                    u:object_r:vendor_display_prop:s0
+persist.vendor.display.               u:object_r:vendor_display_prop:s0
+persist.vendor.desktop.diagnostics.   u:object_r:vendor_desktop_diagnostics_prop:s0 prefix
+vendor.desktop.ehide-lite.            u:object_r:vendor_desktop_ehide_lite_prop:s0 prefix
+vendor.desktop.thermal_profiles.      u:object_r:vendor_desktop_thermal_profiles_prop:s0 prefix
+vendor.desktop.profile_detection.     u:object_r:vendor_profile_detection_prop:s0 prefix
+persist.vendor.desktop.repairmode.    u:object_r:vendor_desktop_repair_mode_prop:s0 prefix

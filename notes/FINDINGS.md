@@ -1216,3 +1216,146 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
 - **`gsh.py` hides kernel-log lines.** It drops every output line that starts with a kernel timestamp (to filter
   console messages interleaving with the output), so `dmesg | grep ...` looks empty through it. Prefix the lines
   (`| sed "s/^/> /"`).
+
+## SELinux: our own policy, compiled at build time (Dec 7, COMPAT #12)
+
+Groundwork for running enforcing. Done on the build host and in QEMU, without the Duet.
+
+**Why the CILs alone do nothing.** Android's init loads `/vendor/etc/selinux/precompiled_sepolicy` and never looks at
+the CIL files, as long as the three `precompiled_sepolicy.*_sepolicy_and_mapping.sha256` files match the system
+side's (`plat_`, `system_ext_`, `product_sepolicy_and_mapping.sha256`). Ours match: we change no platform policy. So
+any vendor policy change has to be compiled into `precompiled_sepolicy` on the build host.
+
+**The compiler.** Ubuntu's `secilc` 3.3 can't parse this policy: its netlink extended permissions (`nlmsg`) need 3.6
+or later. Upstream secilc 3.10, linked statically against libsepol 3.10 (`sources.sh tools`), compiles the emulator's
+CILs in init's order: plat, its 202604 mapping and genfs file, system_ext + mapping, product + mapping,
+`plat_pub_versioned`, vendor. The flags are init's, `-m -M true -G -c 30`, plus `-O`. The result is the emulator's
+own `precompiled_sepolicy` byte for byte, except byte 23. That byte holds the top of the policy header's config
+word. AOSP's libsepol sets two Android-only bits there, upstream's doesn't:
+- `POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE` (1<<31);
+- `POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH` (1<<30).
+
+They are in our kernel's `security/selinux/ss/policydb.h`. Setting them after the compile gives an identical file.
+`scripts/sepolicy.sh check` repeats that comparison against the staged CILs before every pack. On the unchanged
+stage it reproduced the stock file.
+
+Neverallow checks stay on (no `-N`): a rule that breaks one fails the build. Tested with
+`allow init gbos_exec:file execute_no_trans`, which the compile rejects.
+
+**What boot 10 (permissive) showed.**
+- 1,157 denials in the kernel log, 92 distinct (domain, target, class) combinations; logcat has the same 92.
+- The kernel's `audit_lost` reached 814, all after 82 s. The audit rate limit was 5 a second with a backlog of 64.
+  The kernel's default is no limit, and logd, the only audit client, sets it when it registers. So the boot-time
+  list is complete and the list for later is a lower bound.
+- Bluetooth never got past setup, so the Bluetooth stack's own denials are still unknown.
+
+They fall into five groups:
+- **Wrong or missing file labels**, found by comparing every staged file with what the file_contexts give
+  (`scripts/selabel.py`, 10 problems):
+  - `/system/framework` had no label at all. `hybrid.sh` recreates it with `mkdir`, and ~20 domains search it,
+    zygote among them.
+  - `system_ext/etc/default-permissions` had no label (`mkdir` in `graft.sh`), nor `super-partition-utils.rc` (`sed -i`).
+  - Three files named types this policy doesn't have, which the kernel treats as unlabeled:
+    `super_partition_utils_exec`, `vpd_executor_exec` and `vendor_sys_qti_display_exec` (the last is a Qualcomm
+    script from mica's product, now removed).
+  - `regulatory.db` was `vendor_file`; the file_contexts say `vendor_regulatory_db_file`, which the kernel may read.
+  - Our boot scripts were `vendor_file`, which init may not execute.
+  - Mesa (`libEGL_mesa` etc.) is loaded into every process that draws, and it pulls in our `libui.so`, the
+    `android.hardware.graphics.allocator@2/3/4.0` HIDL libraries and `libaconfig_storage_read_api_cc.so`. Those
+    were `vendor_file`, which apps may not map; they are now `same_process_hal_file`.
+- **Devices and sysfs nodes the emulator policy doesn't know:**
+  - `/dev/dri/card1` (mediatek-drm; the emulator lists `card0` only);
+  - `/dev/rfkill`;
+  - the GPU's sysfs node (Mesa's libdrm reads its `uevent`);
+  - the backlight;
+  - the EC sensor hub's IIO devices;
+  - the stick's partitions: `vold` opening `sda5` (userdata) was denied as plain `block_device`;
+  - `/proc/sys/kernel/printk`;
+  - `/dev/ttyAMA0` (QEMU's console, found under QEMU enforcing: see below).
+- **Rules the HALs need on those**:
+  - the sensors HAL on IIO;
+  - drm_hwcomposer on the backlight;
+  - the Bluetooth HAL on rfkill;
+  - the kernel on firmware it loads directly, ath10k and the QCA rampatch/NVM.
+  - The kernel also needs to search an `su` keyring. cfg80211 checks `regulatory.db`'s signature against a
+    keyring it creates at module load, which our `modprobe` ran as `su`. Boot 10's log has the denial 7 ms after
+    the read of `regulatory.db`. Denied, the database counts as unsigned and Wi-Fi gets the world regulatory domain.
+- **vendor_init may not do some of what our vendor `.rc` and `build.prop` asked**:
+  - setting system properties: `persist.sys.usb.config` and `service.adb.listen_addrs` (boot 10's adb fix, COMPAT
+    #1), the window-shadows switch, `bluetooth.le.disable_apcf_extended_features`, and `persist.sys.disable_rescue`
+    (redundant anyway: the emulator's system_ext `build.prop` sets it, and boot 10's props show it true);
+  - holding the no-suspend wake lock (`block_suspend`).
+
+  Permissive mode only logged these; enforcing would silently undo boot 10's adb fix. They moved to
+  `system_ext/etc/init/gbos-system.rc` (`graft.sh`), which init runs as itself.
+- **Services and properties of mica's framework that this platform policy has no names for.** Boot 10 showed one
+  denied `addService` (`desktop_data_migration`). QEMU enforcing showed seven, plus refused lookups of our own lazy
+  HALs (`ISuperPartitionUtils`, `IVpdExecutor`) and three refused reads of `vendor.*` properties. The reason boot
+  10 showed one: permissive mode logs a denial once per (domain, target type, class) and then lets every later
+  access of that kind through unlogged. All of mica's unnamed services share `default_android_service`, so
+  `desktop_data_migration` stood for all of them. A permissive denial list is a list of kinds, not of objects.
+
+  The fix compares mica's four `service_contexts` with ours: 212 names are missing, nearly all Qualcomm HALs. Of
+  those, `gbos.cil` takes the ones registered by something present here (mica's system_server: 9 names, 8 types)
+  plus our two HALs, with mica's types, attributes and rules. It does the same for mica's desktop and display
+  properties that its framework reads. One of them is set here: `persist.vendor.desktop.diagnostics.record.enable`
+  is `true` (a build.prop). Enforcing, system_server would have read it as empty.
+
+Left alone, because each only refuses something nothing here needs:
+- lookups of mica services that don't exist here (`IWirelessCharger`, `IGoogleBattery`,
+  `IDesktopPowerChargeControl`);
+- apps reading `bluetooth_finder_prop`;
+- init's debugfs writes (mmc `ext_csd`, bootreceiver tracing) and its write to the stick's `discard_max_bytes`;
+- `traced` reading the statsd atoms file, `secure_element` opening its oat file;
+- an app zygote setting `zygote.zygote_next.server_ready`;
+- `wpa_supplicant` calling `setgid`/`setuid` on itself (the emulator's own `.rc` runs it as root; it ignores the
+  failure, as on any enforcing emulator);
+- system_server reading the touchscreen's stylus battery (no pen).
+
+Still open: `system_suspend` reads `/sys/class/wakeup/*/name`. Those need `sysfs_wakeup` labels per device, and the
+Duet's list of wakeup devices isn't known yet: boot 12's `info.txt` records it.
+
+**How it's built.** The policy additions are `sepolicy/`:
+- `gbos.cil` (types and rules, commented one by one);
+- `vendor_file_contexts`, `vendor_service_contexts`, `vendor_property_contexts`.
+
+`vendor.sh` step 10 (`sepolicy.sh compile`) appends them to the staged vendor policy and compiles. It then relabels
+the vendor tree from the file_contexts, which replaces the labels set by hand earlier in the script; 20 files
+changed. `rebuild.sh` starts with `sepolicy.sh check`:
+- the shipped `precompiled_sepolicy` equals a fresh compile of the staged CILs;
+- the sha256 companions match;
+- every staged file in system, system_ext, product and vendor has its file_contexts label (`matchpathcon` with the
+  file's real type), and that label's type exists.
+
+`run_qemu.sh` takes `SELINUX=enforcing`. The Duet's command line stays permissive. On permissive boots
+`gbos-audit` (`tools/gbos-audit.c`, run once `logd.ready`) lifts the kernel's audit rate limit and raises the backlog
+to 8192, so the next Duet boot lists every denial.
+
+**QEMU, enforcing** (`GUEST=usb SELINUX=enforcing`, the Duet command line otherwise):
+- **Run 1 (cold) never got a console.** QEMU's console, `/dev/ttyAMA0`, had no file_contexts entry, so it was plain
+  `device`, which the shell may not use: no prompt, no `gsh.py`. The serial log showed vendor_init refused
+  `service.adb.listen_addrs`, so adb was off too. Both fixed: a `ttyAMA` entry, and the adb block moved to
+  `gbos-system.rc`.
+- **Run 2 (cold, about 24 minutes to `boot_completed`) booted fully.** 0 crashes. These all applied: the adb
+  settings, the window-shadows and APCF properties, `persist.sys.disable_rescue`, the wake lock and printk.
+  `desktop_data_migration` was registered, every new label was in place, and gbos-logsave wrote this boot's logs
+  to the stick. That run found the missing services and properties above.
+- **Run 3 (warm, with mica's services and properties added) booted fully.** 304 services against 294; no `add`
+  and no property denials. The VPD HAL started on demand. Five of the newly named services registered (`desktop_net`,
+  `desktop_diagnostics`, `desktop_data_migration`, the serviceability and setting-health services). Left:
+  - lookups of 5 services that don't exist here;
+  - system_server running `/system/bin/trigger_perfetto` (a trace trigger);
+  - the two init writes listed above.
+
+  Three more, `IDrmNetworkService`, `IVideoChatManager` and `ISnapshot`, were still not registered, now for a
+  different reason: servicemanager logged "Could not find ... in the VINTF manifest". Their interfaces are
+  VINTF-stable (vendor HALs are their clients), and servicemanager refuses such an interface unless a manifest
+  declares it. mica's `system/etc/vintf/manifest/` declares them, the emulator's doesn't. servicemanager checks
+  SELinux before the manifest, so these three have failed in every boot so far, including the permissive ones:
+  the SELinux denial hid the VINTF one. `graft.sh` now copies mica's three fragments. Their clients
+  (`snapshot_collector`, `hdcp_provisioning`, the camera and audio HALs' effects) aren't on this system, so
+  nothing visible changes; it removes a failure from every boot.
+
+  Trying that live failed: restarting servicemanager in a running guest (to make it reread a bind-mounted manifest
+  dir) put keystore2 and the suspend service into an abort loop, and system_server never came back. A manifest
+  change needs a reboot.

@@ -98,7 +98,9 @@ Two things made the Nov 2 attempt fail, besides the missing second HAL:
 
 - **SELinux:** both binaries keep mica's file labels (`vpd_executor_exec`, `super_partition_utils_exec`), which the
   emulator policy doesn't define. init then refuses `ctl.interface_start` with "Could not get process context", even in
-  permissive mode, so the lazy HAL never starts. Both rc files now get `seclabel u:r:su:s0`.
+  permissive mode, so the lazy HAL never starts. Both rc files now get `seclabel u:r:su:s0`. Since Dec 7 the files'
+  own labels are valid too: `vpd_executor_exec` is defined in `sepolicy/gbos.cil` and super-partition-utils is
+  `system_file`, so init may execute them when enforcing.
 - **Not the cause:** the Rust dylibs. Mica's and the emulator's export identical symbols (same toolchain), and mica's
   Rust code is ARMv8.0-clean. The separate `/vendor/lib64/gbos` dir and `LD_LIBRARY_PATH` wrapper are gone.
 
@@ -283,10 +285,14 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | Signing | The emulator uses Google dev-keys, not AOSP test keys | Re-sign all build-key APKs on both sides (cert prefixes are mapped in `graft.sh`) |
 | Signing | Re-signing networkstack (`e0d4…`) crashes system\_server with "Signature mismatch" | Leave it alone: it shares a UID with apps inside APEXes (tethering, cellbroadcast) |
 | Signing | `preinstalled-packages-strict-signature.xml` pins certificates | Delete it from staged system |
-| SELinux | Mica's product sepolicy was compiled against a different platform policy | Keep the emulator's `product/etc/selinux`; boot with `androidboot.selinux=permissive` for now |
+| SELinux | Mica's product sepolicy was compiled against a different platform policy | Keep the emulator's `product/etc/selinux`. Our additions go into vendor (`sepolicy/`); the Duet still boots `androidboot.selinux=permissive` |
+| SELinux | init loads `precompiled_sepolicy` and ignores the CILs while the sha256 companions match (they do) | `sepolicy.sh compile` (vendor.sh step 10) compiles on the host with upstream secilc 3.10 and sets the two Android header bits upstream lacks |
+| SELinux | vendor_init (vendor `.rc`, vendor `build.prop`) may not set system properties or hold wake locks; permissive only logs it | Such settings go in system_ext's `gbos-system.rc` (`graft.sh`) |
+| SELinux | Permissive mode logs one denial per (domain, target type, class): boot 10 showed 1 of mica's 9 unnamed system_server services | Judge permissive denial lists as kinds, not objects. Name a service or property group from mica's contexts, not from the log; test under `SELINUX=enforcing` in QEMU |
+| VINTF | servicemanager refuses a VINTF-stable service no manifest declares ("Could not find ... in the VINTF manifest"); it checks SELinux first, so a denial hides it | System-side services: mica's fragment into `system/etc/vintf/manifest` (`graft.sh`). Don't restart servicemanager in a running guest to test one: keystore2 and the suspend service abort-loop |
 | Preopt | Mica's oat/vdex is cortex-a55 code (LSE) | Drop all preopt; ART recompiles on first boot (slow under TCG) |
 | Rust | Mica and emulator Rust dylibs differ in bytes but export identical symbols (same toolchain, different `-mcpu`) | Add only the dylibs the emulator lacks; never overwrite the emulator's. Check with `symcheck.py` |
-| SELinux | Grafted mica binaries keep labels the emulator policy lacks; init won't start them ("Could not get process context"), even in permissive mode | `seclabel u:r:su:s0` in their rc files until there's real policy |
+| SELinux | Grafted mica binaries keep labels the emulator policy lacks; init won't start them ("Could not get process context"), even in permissive mode | `seclabel u:r:su:s0` in their rc files, and file labels the policy knows (`selabel.py check` fails the build otherwise) |
 | HALs | The ranchu sensors multihal and fingerprint HAL abort with no emulator host | Removed their init rc and VINTF manifests from vendor |
 | HALs | Googlebook services block boot on lazy HALs that only exist in mica | Graft the HAL (it's started on demand); decompile with jadx to find `waitForService` callers |
 | Graphics | The emulator vendor has only gfxstream (host GPU) | `vulkan.pastel.so` from Cuttlefish, `ro.hardware.egl=angle`, `ro.vendor.hwcomposer.mode=client` |
@@ -359,8 +365,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [x] Verify the VPD fix, and fix the second blocker (super-partition-utils).
 - [x] Get SystemUITitan and NexusLauncher to render (setup wizard skipped).
 - [x] Measure idle RAM with `MEM=4096`.
-- [ ] SELinux: replace `seclabel su` and permissive mode with real policy. Port mica's `vpd_executor` and
-  `super_partition_utils` types, or relabel the binaries with domains the emulator policy has.
+- [ ] SELinux (COMPAT #12): enforcing on the Duet. Done Dec 7: policy compiled at build time (`sepolicy/`,
+  `scripts/sepolicy.sh`), every staged file's label checked, boot 10's denials answered (notes/FINDINGS.md,
+  "SELinux"). QEMU boots fully enforcing (Dec 7: no crashes, adb, all our settings applied; mica's system_server
+  services and properties named; three VINTF fragments added). Next: a permissive Duet boot with the new policy and the audit limit lifted (`gbos-audit`). Then the
+  wakeup-source labels from its `info.txt`, then enforcing. Our scripts and the two mica HALs still run as `su`:
+  domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
 - [ ] Optional: the CellBroadcastReceiver crash on boot (no modem) is harmless, but could be removed.
 

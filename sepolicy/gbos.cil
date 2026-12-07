@@ -1,0 +1,191 @@
+; gbos.cil: gbos-duet's additions to the vendor SELinux policy, in CIL.
+; scripts/sepolicy.sh appends this file to the emulator's vendor/etc/selinux/vendor_sepolicy.cil. It then compiles
+; the whole policy on the build host into vendor/etc/selinux/precompiled_sepolicy, the file init loads.
+; Naming follows vendor_sepolicy.cil:
+; - platform types appear under their versioned names (init_202604);
+; - attributes (domain, file_type) and types the vendor policy defines itself (sysfs_iio_devices) appear bare;
+; - contexts (genfscon) always use real type names.
+; Each rule answers a denial seen on the Duet in permissive mode (boot 10, Dec 7; notes/FINDINGS.md lists them),
+; after the file labels themselves were fixed (sepolicy/vendor_file_contexts).
+; The compile checks every neverallow in the platform policy, so nothing here can loosen one.
+
+; --- Programs init starts --------------------------------------------------------------------------------------
+; Our boot scripts (/vendor/bin/gbos-*) run as su (the seclabel in their .rc). su is permissive on this userdebug
+; system. All init needs is permission to execute the file: as vendor_file it may not.
+(type gbos_exec)
+(roletype object_r gbos_exec)
+(typeattributeset file_type (gbos_exec))
+(typeattributeset exec_type (gbos_exec))
+(typeattributeset vendor_file_type (gbos_exec))
+(allow init_202604 gbos_exec (file (read getattr map execute open)))
+; mica's VPD HAL keeps mica's own file label. The emulator policy has no such type, which left the file unlabeled.
+; Its .rc runs it as su, as with our scripts.
+(type vpd_executor_exec)
+(roletype object_r vpd_executor_exec)
+(typeattributeset file_type (vpd_executor_exec))
+(typeattributeset exec_type (vpd_executor_exec))
+(typeattributeset vendor_file_type (vpd_executor_exec))
+(allow init_202604 vpd_executor_exec (file (read getattr map execute open)))
+
+; --- Services from mica's framework, and our two mica HALs --------------------------------------------------------
+; mica's system_server registers services this platform policy has no names for. Unnamed, a service is
+; default_android_service, which system_server may neither add nor find. Under QEMU enforcing (Dec 7) six adds
+; were refused: drm_network, video_chat, the setting-health and serviceability services, ISnapshot, desktop_net.
+; So were lookups of our lazy HALs, ISuperPartitionUtils and IVpdExecutor. Permissive boot 10 showed only one name:
+; permissive mode logs one denial per (domain, type, class) and then lets the rest through silently.
+; The names (vendor_service_contexts), types and rules below are mica's own, from its service_contexts and CILs.
+; Only services that something here registers are included: mica's other services come from processes this system
+; doesn't have (installd, the audio and health HALs and init's services here are the emulator's).
+; Our two HALs run as su, which is permissive, so they need no add rule.
+(type desktop_data_migration_service)
+(type desktop_net_service)
+(type desktop_serviceability_service)
+(type desktop_setting_health_service)
+(type desktop_snapshot_service)
+(type desktop_video_chat_manager)
+(type drm_network_service)
+(type aqueduct_service)
+(type desktop_diagnostics_service)
+(type super_partition_utils_service)
+(type vpd_executor_service)
+(roletype object_r desktop_data_migration_service)
+(roletype object_r desktop_net_service)
+(roletype object_r desktop_serviceability_service)
+(roletype object_r desktop_setting_health_service)
+(roletype object_r desktop_snapshot_service)
+(roletype object_r desktop_video_chat_manager)
+(roletype object_r drm_network_service)
+(roletype object_r aqueduct_service)
+(roletype object_r desktop_diagnostics_service)
+(roletype object_r super_partition_utils_service)
+(roletype object_r vpd_executor_service)
+(typeattributeset service_manager_type (desktop_data_migration_service desktop_net_service desktop_serviceability_service
+  desktop_setting_health_service desktop_snapshot_service desktop_video_chat_manager drm_network_service aqueduct_service
+  desktop_diagnostics_service super_partition_utils_service vpd_executor_service))
+; system_server_service: the platform policy lets system_server add these, and lets the usual clients find them.
+(typeattributeset system_server_service (desktop_net_service desktop_serviceability_service))
+(allow system_server_202604 desktop_data_migration_service (service_manager (add)))
+(allow system_server_202604 desktop_setting_health_service (service_manager (add)))
+(allow system_server_202604 desktop_snapshot_service (service_manager (add)))
+(allow system_server_202604 desktop_video_chat_manager (service_manager (add)))
+(allow system_server_202604 drm_network_service (service_manager (add)))
+(allow system_server_202604 aqueduct_service (service_manager (add)))
+(allow system_server_202604 desktop_diagnostics_service (service_manager (add)))
+(allow priv_app_202604 desktop_serviceability_service (service_manager (find)))
+(allow untrusted_app_202604 desktop_serviceability_service (service_manager (find)))
+(allow priv_app_202604 desktop_setting_health_service (service_manager (find)))
+(allow priv_app_36_202604 desktop_setting_health_service (service_manager (find)))
+(allow platform_app_202604 desktop_video_chat_manager (service_manager (find)))
+(allow hal_audio_default desktop_video_chat_manager (service_manager (find)))
+(allow hal_camera_default desktop_video_chat_manager (service_manager (find)))
+(allow system_server_202604 super_partition_utils_service (service_manager (find)))
+(allow system_app_202604 super_partition_utils_service (service_manager (find)))
+(allow system_server_202604 vpd_executor_service (service_manager (find)))
+
+; --- Firmware the kernel loads directly --------------------------------------------------------------------------
+; ath10k (Wi-Fi) and the QCA Bluetooth rampatch/NVM. The kernel reads them with its own credentials (domain kernel),
+; which may not read vendor_file. regulatory.db keeps the platform's vendor_regulatory_db_file.
+(type gbos_firmware_file)
+(roletype object_r gbos_firmware_file)
+(typeattributeset file_type (gbos_firmware_file))
+(typeattributeset vendor_file_type (gbos_firmware_file))
+(allow kernel_202604 gbos_firmware_file (dir (getattr search)))
+(allow kernel_202604 gbos_firmware_file (file (read getattr open)))
+; cfg80211 checks regulatory.db's signature against a keyring it made at module load. modprobe ran as su then
+; (gbos.rc), so the keyring is labeled su. The kworker that verifies the file runs as kernel. Denied, the
+; database counts as unsigned and Wi-Fi falls back to the world regulatory domain.
+(allow kernel_202604 su_202604 (key (search)))
+
+; --- Bluetooth -----------------------------------------------------------------------------------------------------
+; The HAL unblocks the radio through /dev/rfkill (vendor_file_contexts). The platform policy has no rfkill type.
+(type gbos_rfkill_device)
+(roletype object_r gbos_rfkill_device)
+(typeattributeset dev_type (gbos_rfkill_device))
+(allow hal_bluetooth_default gbos_rfkill_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+
+; --- GPU -------------------------------------------------------------------------------------------------------------
+; /dev/dri/* become gpu_device (vendor_file_contexts); apps, SurfaceFlinger and the graphics HALs may use that
+; already. Mesa's libdrm reads the GPU's uevent in sysfs; apps may read sysfs_gpu.
+(genfscon sysfs "/devices/platform/soc/13040000.gpu" (u object_r sysfs_gpu ((s0) (s0))))
+; Mesa looks up "vendor.mesa.<option>" and minigbm "vendor.minigbm.debug" in every process that draws. Under
+; the default "vendor." label only vendor processes may read them (vendor_property_contexts). As with the
+; emulator's vendor_qemu_prop, every domain may read them; only vendor_init may set them.
+(type vendor_gbos_graphics_prop)
+(roletype object_r vendor_gbos_graphics_prop)
+(typeattributeset property_type (vendor_gbos_graphics_prop))
+(typeattributeset vendor_property_type (vendor_gbos_graphics_prop))
+(typeattributeset vendor_restricted_property_type (vendor_gbos_graphics_prop))
+(allow domain vendor_gbos_graphics_prop (file (read getattr map open)))
+
+; --- mica's desktop and display properties ---------------------------------------------------------------------
+; mica's framework reads these; this platform policy leaves them under "vendor.", which system_server and apps may
+; not read. Under QEMU enforcing, system_server was refused three times. One that is set here,
+; persist.vendor.desktop.diagnostics.record.enable=true (a build.prop), would read as empty and turn mica's
+; diagnostics recording off. Names, types and readers are mica's (its property_contexts and CILs), minus
+; Qualcomm-only ones and readers this system doesn't have. vendor_init may set the ones mica lets it set.
+(type vendor_display_prop)
+(type vendor_desktop_diagnostics_prop)
+(type vendor_desktop_ehide_lite_prop)
+(type vendor_desktop_thermal_profiles_prop)
+(type vendor_profile_detection_prop)
+(type vendor_desktop_repair_mode_prop)
+(roletype object_r vendor_display_prop)
+(roletype object_r vendor_desktop_diagnostics_prop)
+(roletype object_r vendor_desktop_ehide_lite_prop)
+(roletype object_r vendor_desktop_thermal_profiles_prop)
+(roletype object_r vendor_profile_detection_prop)
+(roletype object_r vendor_desktop_repair_mode_prop)
+(typeattributeset property_type (vendor_display_prop vendor_desktop_diagnostics_prop vendor_desktop_ehide_lite_prop
+  vendor_desktop_thermal_profiles_prop vendor_profile_detection_prop vendor_desktop_repair_mode_prop))
+(typeattributeset vendor_property_type (vendor_display_prop vendor_desktop_diagnostics_prop vendor_desktop_ehide_lite_prop
+  vendor_desktop_thermal_profiles_prop vendor_profile_detection_prop vendor_desktop_repair_mode_prop))
+(typeattributeset vendor_restricted_property_type (vendor_display_prop vendor_desktop_diagnostics_prop
+  vendor_desktop_ehide_lite_prop vendor_desktop_thermal_profiles_prop vendor_profile_detection_prop
+  vendor_desktop_repair_mode_prop))
+(allow appdomain vendor_display_prop (file (read getattr map open)))
+(allow surfaceflinger_202604 vendor_display_prop (file (read getattr map open)))
+(allow system_server_202604 vendor_display_prop (file (read getattr map open)))
+(allow bootanim_202604 vendor_display_prop (file (read getattr map open)))
+(allow hal_graphics_composer_default vendor_display_prop (file (read getattr map open)))
+(allow system_server_202604 vendor_desktop_diagnostics_prop (file (read getattr map open)))
+(allow system_server_202604 vendor_desktop_ehide_lite_prop (file (read getattr map open)))
+(allow system_server_202604 vendor_desktop_thermal_profiles_prop (file (read getattr map open)))
+(allow system_server_202604 vendor_profile_detection_prop (file (read getattr map open)))
+(allow system_app_202604 vendor_desktop_repair_mode_prop (file (read getattr map open)))
+(allow vendor_init_202604 vendor_display_prop (property_service (set)))
+(allow vendor_init_202604 vendor_display_prop (file (read getattr map open)))
+(allow vendor_init_202604 vendor_desktop_ehide_lite_prop (property_service (set)))
+(allow vendor_init_202604 vendor_profile_detection_prop (property_service (set)))
+
+; --- Display backlight --------------------------------------------------------------------------------------------
+; drm_hwcomposer sets the panel's brightness through sysfs (boot 9). gbos.rc gives the file to system:graphics
+; at boot.
+(type sysfs_gbos_backlight)
+(roletype object_r sysfs_gbos_backlight)
+(typeattributeset fs_type (sysfs_gbos_backlight))
+(typeattributeset sysfs_type (sysfs_gbos_backlight))
+(genfscon sysfs "/devices/platform/backlight_lcd0/backlight" (u object_r sysfs_gbos_backlight ((s0) (s0))))
+(genfscon sysfs "/class/backlight" (u object_r sysfs_gbos_backlight ((s0) (s0))))
+(allow hal_graphics_composer_default sysfs_gbos_backlight (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow hal_graphics_composer_default sysfs_gbos_backlight (lnk_file (read getattr)))
+(allow hal_graphics_composer_default sysfs_gbos_backlight (file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow vendor_init_202604 sysfs_gbos_backlight (file (getattr setattr)))
+
+; --- Sensors (accelerometer, gyroscope, light) --------------------------------------------------------------------
+; The ChromeOS EC's sensor hub, as IIO devices. The device names are the same in every boot's kernel log so far
+; (boots 8 and 10: cros-ec-dev.2.auto, cros-ec-sensorhub.3.auto). /sys/bus/iio/devices is sysfs_iio_devices already.
+(genfscon sysfs "/devices/platform/soc/11012000.spi/spi_master/spi2/spi2.0/cros-ec-dev.2.auto/cros-ec-sensorhub.3.auto" (u object_r sysfs_iio_devices ((s0) (s0))))
+(allow hal_sensors_default iio_device_202604 (chr_file (ioctl read getattr lock map open watch watch_reads)))
+(allow hal_sensors_default sysfs_iio_devices (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow hal_sensors_default sysfs_iio_devices (lnk_file (ioctl read getattr lock map open watch watch_reads)))
+(allow hal_sensors_default sysfs_iio_devices (file (ioctl read write getattr lock append map open watch watch_reads)))
+
+; --- Kernel console level -----------------------------------------------------------------------------------------
+; gbos.rc lowers the console log level at early-init (the Duet boots with loglevel=7 for the record). Plain
+; "proc" may be written by nobody.
+(type proc_gbos_printk)
+(roletype object_r proc_gbos_printk)
+(typeattributeset fs_type (proc_gbos_printk))
+(typeattributeset proc_type (proc_gbos_printk))
+(genfscon proc "/sys/kernel/printk" (u object_r proc_gbos_printk ((s0) (s0))))
+(allow vendor_init_202604 proc_gbos_printk (file (write getattr open)))
