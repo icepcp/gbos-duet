@@ -260,14 +260,11 @@ service gbos-audio /vendor/bin/gbos-audio.sh
     oneshot
     disabled
     seclabel u:r:su:s0
-
-# Permissive boots: the kernel passes every SELinux denial on to logd, which would allow 5 a second (gbos-audit.c)
-on property:logd.ready=true && property:ro.boot.selinux=permissive
-    exec_background u:r:su:s0 -- /vendor/bin/gbos-audit
 RC
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos.rc
 # tools/gbos-audit.c: lifts the kernel's audit rate limit on permissive boots, so the logs list every denial the
-# policy would enforce (Duet boot 10 lost 814 of them). Static, like gbos-btaddr below.
+# policy would enforce (Duet boot 10 lost 814 of them). Static, like gbos-btaddr below. Its triggers are in
+# system_ext's gbos-system.rc (graft.sh): one is on a property vendor_init may not read.
 gcc -static -Os -Wall -Wextra -Werror -o $B/gbos-audit $HOME/gbos-duet/tools/gbos-audit.c
 sudo install -m 755 -o root -g root $B/gbos-audit $SV/bin/gbos-audit; rm -f $B/gbos-audit
 # Speaker and microphone. The audio HAL is the emulator's (android.hardware.audio@7.1-impl.ranchu), which opens card 0,
@@ -559,7 +556,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
     echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
       /dev/block/by-name/userdata /sys/class/backlight/*/brightness /sys/devices/platform/soc/13040000.gpu/uevent \
-      /sys/bus/iio/devices/iio:device*/name /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 | awk '{print $1, $NF}' | tr '\n' ';')"
+      /sys/bus/iio/devices/iio:device*/name /proc/sys/kernel/printk /vendor/firmware/qca/* 2>&1 \
+      | awk '/^ls: /{sub(/:$/, "", $2); print "missing", $2; next} {print $1, $NF}' | tr '\n' ';')"
     echo "Wakeup sources' devices: $(for w in /sys/class/wakeup/*; do readlink -f $w; done 2>/dev/null | sed 's#^/sys##; s#/wakeup/wakeup[0-9]*$##' | sort -u | tr '\n' ' ')"
     echo "Audit: $(dmesg | grep 'gbos-audit:' | sed 's/^\[[ 0-9.]*\] //' | tr '\n' ';') last kernel count: $(dmesg | grep -o 'audit_lost=[0-9]*' | tail -1)"
   } >> $D/info.txt

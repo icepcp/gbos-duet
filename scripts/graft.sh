@@ -98,6 +98,16 @@ on zygote-start && property:ro.boot.gbos.adbtcp=1
 # (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
 on boot && property:ro.boot.gbos.target=duet
     write /sys/power/wake_lock gbos-no-suspend
+
+# Permissive boots: let every SELinux denial through to logd (vendor/bin/gbos-audit, tools/gbos-audit.c). Once at
+# logd.ready, for the boot's backlog. Again each time logd.rc's logd-auditctl has run: it sets a 5-a-second rate limit
+# at sys.boot_completed. Here rather than in vendor's gbos.rc: init rejects a vendor .rc trigger on a property
+# vendor_init may not read ("unexported property trigger"), and init.svc.logd-auditctl is one.
+on property:logd.ready=true && property:ro.boot.selinux=permissive
+    exec_background u:r:su:s0 -- /vendor/bin/gbos-audit
+
+on property:init.svc.logd-auditctl=stopped && property:ro.boot.selinux=permissive
+    exec_background u:r:su:s0 -- /vendor/bin/gbos-audit
 RC
 sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/etc/init/gbos-system.rc
 echo "== re-sign build-key APKs with AOSP test keys"

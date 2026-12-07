@@ -1244,9 +1244,10 @@ Neverallow checks stay on (no `-N`): a rule that breaks one fails the build. Tes
 
 **What boot 10 (permissive) showed.**
 - 1,157 denials in the kernel log, 92 distinct (domain, target, class) combinations; logcat has the same 92.
-- The kernel's `audit_lost` reached 814, all after 82 s. The audit rate limit was 5 a second with a backlog of 64.
-  The kernel's default is no limit, and logd, the only audit client, sets it when it registers. So the boot-time
-  list is complete and the list for later is a lower bound.
+- The kernel's `audit_lost` reached 814, all after 82 s. The kernel starts with no rate limit and a backlog of 64.
+  At `sys.boot_completed`, logd.rc's `logd-auditctl` runs `auditctl -r ${persist.logd.audit.rate:-5}`, which
+  limits it to 5 a second. (Boot 10 reached `boot_completed` at about 82 s.) So the list up to the desktop is
+  complete, and the list for later is a lower bound.
 - Bluetooth never got past setup, so the Bluetooth stack's own denials are still unknown.
 
 They fall into five groups:
@@ -1330,8 +1331,20 @@ changed. `rebuild.sh` starts with `sepolicy.sh check`:
   file's real type), and that label's type exists.
 
 `run_qemu.sh` takes `SELINUX=enforcing`. The Duet's command line stays permissive. On permissive boots
-`gbos-audit` (`tools/gbos-audit.c`, run once `logd.ready`) lifts the kernel's audit rate limit and raises the backlog
-to 8192, so the next Duet boot lists every denial.
+`gbos-audit` (`tools/gbos-audit.c`) lifts the kernel's audit rate limit and raises the backlog to 8192, so the next
+Duet boot lists every denial. It runs from system_ext's `gbos-system.rc` at two points:
+- at `logd.ready`, for the backlog;
+- each time `logd-auditctl` has run, because that resets the rate limit.
+
+The first version ran only at `logd.ready` and waited for logd to register, wrongly assuming logd set the limit
+then. A permissive QEMU boot showed 5/s back in force after `boot_completed`. The second run's trigger is a
+property vendor_init may not read (`init.svc.logd-auditctl`). In vendor's `gbos.rc`, init checks that and logged a
+denial; enforcing, it would reject the action as an "unexported property trigger". In system_ext's rc it's init's
+own trigger, and there's no check. A cold permissive QEMU boot confirms it:
+- both runs come from `gbos-system.rc`;
+- after `logd-auditctl` the limit read 5/s and was back to none 4 s later;
+- init logged no `user_avc`;
+- `info.txt` records both runs, and its labels line names any node the device lacks.
 
 **QEMU, enforcing** (`GUEST=usb SELINUX=enforcing`, the Duet command line otherwise):
 - **Run 1 (cold) never got a console.** QEMU's console, `/dev/ttyAMA0`, had no file_contexts entry, so it was plain

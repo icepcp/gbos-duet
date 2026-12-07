@@ -1,12 +1,13 @@
 // gbos-audit: let the kernel pass every SELinux denial on to logd, for permissive boots on the Duet.
 //
-// logd registers as the audit daemon and sets the kernel's audit rate limit to 5 messages a second, with a
-// backlog of 64. A permissive boot reports each distinct denial once, in bursts: Duet boot 10 lost 814 of them
-// (the kernel's audit_lost counter), so its list of what SELinux would block was incomplete. This sets the rate
-// limit to none and the backlog to 8192. It waits up to 30 s for logd to register first, because logd's own
-// setting would replace ours. Results go to the kernel log (tag gbos-audit). gbos.rc runs it only when
-// androidboot.selinux=permissive. Enforcing, a domain that keeps hitting the same denial could flood logd,
-// and the limit is worth having.
+// The kernel starts with no audit rate limit and a backlog of 64. At sys.boot_completed, logd.rc runs
+// "auditctl -r ${persist.logd.audit.rate:-5}", which limits the kernel to 5 audit messages a second from then on.
+// A permissive boot reports each distinct denial once, many of them in bursts. Duet boot 10 lost 814 (the kernel's
+// audit_lost counter), all after 82 s, so its list of what SELinux would block was incomplete. This sets the rate
+// limit to none and the backlog to 8192. gbos-system.rc (graft.sh) runs it on permissive boots: at logd.ready (the
+// backlog, for the boot) and again each time logd-auditctl has run (the rate). The persist property would do the
+// rate too, but it would stay on /data into enforcing boots, where a domain that keeps hitting one denial could
+// flood logd and the limit is worth having. Results go to the kernel log (tag gbos-audit).
 //
 // Usage: gbos-audit [rate limit, default 0 = none] [backlog limit, default 8192]
 #include <errno.h>
@@ -17,7 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <unistd.h>
 
 __attribute__((format(printf, 1, 2))) static void klog(const char *fmt, ...) {
   char m[200];
@@ -62,14 +62,9 @@ int main(int argc, char **argv) {
   int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_AUDIT);
   if (fd < 0) { klog("netlink socket failed (errno %d)", errno); return 1; }
   struct audit_status st;
-  int i, e = 0;
-  for (i = 0; i < 30; i++) {  // logd registers itself (pid) and sets its limits when it starts
-    memset(&st, 0, sizeof st);
-    if ((e = request(fd, AUDIT_GET, NULL, &st)) == 0 && st.pid) break;
-    sleep(1);
-  }
+  memset(&st, 0, sizeof st);
+  int e = request(fd, AUDIT_GET, NULL, &st);
   if (e) { klog("AUDIT_GET failed (errno %d)", -e); return 1; }
-  if (!st.pid) klog("no audit daemon after %d s; setting the limits anyway", i);
   klog("before: rate limit %u/s, backlog limit %u, lost %u", st.rate_limit, st.backlog_limit, st.lost);
   struct audit_status set = {.mask = AUDIT_STATUS_RATE_LIMIT | AUDIT_STATUS_BACKLOG_LIMIT,
                              .rate_limit = rate, .backlog_limit = backlog};
