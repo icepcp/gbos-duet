@@ -353,7 +353,9 @@ Looked at how other ROMs for this tablet are put together, to reuse what they al
     back, forward, refresh, fullscreen, overview, brightness down/up, mute, volume down/up, an order they checked
     on krane. `vendor.sh` builds `Vendor_18d1_Product_503c.kl` from Googlebook's `Generic.kl` with those ten
     lines changed. Every label used exists in Googlebook's `libinput.so` (one unknown label voids the file).
-  - **Bluetooth firmware name.** The krane DTS (6.12 and mainline) sets `firmware-name = "nvm_00440302_i2s.bin"`.
+  - **Bluetooth firmware name.** (Wrong, corrected after boot 9: `mt8183-kukui-krane.dtsi` overrides this to
+    `nvm_00440302_i2s_eu.bin`, so the renamed copy was never found. See "Boot 9 on the Duet".) The base kukui DTS
+    (6.12 and mainline) sets `firmware-name = "nvm_00440302_i2s.bin"`.
     linux-firmware has no such file, and `btqca` asks for exactly that name: its only fallback swaps the
     extension for `.bin`, which here is the same name. The i2s file linux-firmware does ship is
     `nvm_00440302_i2s_eu.bin`; their image ships the same bytes (sha256 `5f2e8de9…`, matched). `sources.sh` fetches
@@ -1082,3 +1084,42 @@ Built and QEMU-tested before boot 9's results (the user was away). Candidate ima
   controller as configured and powers it on (`set_public_address`: unpowered required, `hci_qca` provides
   `set_bdaddr`). Static glibc build on the arm64 host (661 KB), ISA-clean. Output never contains the address. QEMU:
   "no controller after 40 s"; the unconfigured path is untested (no BT in the host kernel, vhci has no `set_bdaddr`).
+
+## Boot 9 on the Duet: Chrome and brightness work; Bluetooth, sound and the logs (Dec 7)
+
+The user ran boot 9 (a fresh write) on Dec 7 from 04:30 UTC for about 22 minutes, then restarted into ChromeOS
+and ran `duet-logs.sh`. **Chrome shows web pages** (Vulkan off: GLES on the Mali) and **the brightness slider
+works** (backlight files for `system:graphics`). Bluetooth didn't come on, and there was no sound and no
+recording. Only the kernel console in pstore came back: the stick's log partition was as built.
+
+- **The logs: vold's start-up sweep.** The logger mounted `gbos_logs` at 8.21 s and logged until shutdown
+  ("stopping at 1300.58 s"), yet ChromeOS found the partition empty (`lost+found` only, root directory dated as
+  built), and at shutdown init unmounted `/data` and `/metadata` but not the log partition (boot 8 unmounted
+  all three). vold, when it starts, unmounts every mount under `/mnt/` except `/mnt/vendor`, `/mnt/product`,
+  `/mnt/installer` and `/mnt/androidwritable` (`VolumeManager::start` → `unmountAll`, "Tearing down stale mount";
+  Googlebook's vold has these strings). The logger starts at `on init`, vold at `early-fs`: the logger mounted
+  ~0.2 s before vold's first message on boots 7, 8 and 9 alike, so it's a race on timing, which boot 9 lost: the
+  mount went within milliseconds (README.txt, written right after, isn't on the partition), and everything after
+  went into the `/mnt/gbos_logs` folder on `/mnt`'s tmpfs, in RAM. In QEMU vold starts at 14.0 s and the logger
+  mounts at 16.8 s (its device wait is longer), so QEMU never showed it. Proof: in QEMU, a second vold started by
+  hand (`/system/bin/vold` with init's four context options: it sweeps first thing, then fails to register)
+  unmounted a test mount at `/mnt/gbos_test` and left one at `/mnt/vendor/gbos_test`. (Restarting the real vold
+  isn't a way to test: `ctl.restart vold` trips its `reboot_on_failure`, and the guest rebooted "vold-failed".)
+  Fix (boot 10): mount at `/mnt/vendor/gbos_logs`; the logger reports once in the kernel log if the mount ever
+  goes. Checked: the hand-run vold leaves the logs mount and its writers alone; init unmounts it at shutdown;
+  read through qemu-nbd with `ro,noload` (no journal replay) the partition has the whole boot.
+- **Bluetooth: the NVM file name.** 100 s in: "Frame reassembly failed (-84)" twice (the baud change), then
+  "QCA Failed to request file: qca/nvm_00440302_i2s_eu.bin (-2)", "QCA Failed to download NVM (-2)", "Opcode
+  0x0c14 failed: -110": setup failed, so no controller for the HAL. Boot 9's fixes worked up to there: the UART
+  probed (`8250.nr_uarts=4`), `hci_uart` loaded, the rampatch loaded from `/vendor/firmware/qca`. The name: the
+  base `mt8183-kukui.dtsi` says `nvm_00440302_i2s.bin`, but `mt8183-kukui-krane.dtsi` (and kakadu) override it
+  with `nvm_00440302_i2s_eu.bin`, linux-firmware's own name, and the compiled krane DTB says so. Boot 8b's notes
+  read only the base file, so we renamed linux-firmware's file to the base name and krane never found it. Boot 10
+  installs it unrenamed. Whether the chip then has a usable address is the next unknown (`gbos-btaddr`).
+- **Sound: the speaker route.** At 886 s, when the user played something: "Playback\_1: ASoC: no backend DAIs
+  enabled for Playback\_1, possibly missing ALSA mixer-based routing or UCM profile". The HAL's stream (card 0,
+  device 0, DL1) was connected to no back end, the switches boot 10's `gbos-audio.sh` turns on
+  (`I2S3_CH1/2 DL1_CH1/2`). The microphone left no kernel message (the HAL fails to open capture device 0 before
+  the kernel is involved, boot 8's logs); boot 10 links it to device 5.
+- Also in the console: vold "failed" during the user's restart and init went on with its shutdown ("Service vold
+  has 'reboot_on_failure' option and failed"), as on boot 8: harmless here, the restart completed.

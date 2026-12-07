@@ -256,7 +256,8 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
 - `adb connect 127.0.0.1:5555` works once `gbos-net` sets a static IP. It goes offline whenever system\_server restarts.
   Under `GUEST=usb` (target `duet`) there's no `gbos-net`: EthernetService gets the address from QEMU's DHCP, and
   the same `adb connect` works once Android is up.
-- **The stick's log partition** (`GBOS-LOGS`, mounted at `/mnt/gbos_logs` in Android). From the host, after QEMU has
+- **The stick's log partition** (`GBOS-LOGS`, mounted at `/mnt/vendor/gbos_logs` in Android from boot 10; boots 7-9 used
+  `/mnt/gbos_logs`, which vold's start-up sweep of `/mnt/` can take away: boot 9 lost its logs that way). From the host, after QEMU has
   stopped, copy it out of the overlay with `qemu-img dd -f qcow2 -O raw bs=1M skip=13312 count=14336
   if=build/out/usb-test.qcow2 of=logs.raw`, then `sudo mount -o loop,ro`. qemu-img's `count` counts from the
   start of the image, not from `skip`; the offset is partition 6's start in MiB (`sgdisk -i 6`).
@@ -310,7 +311,7 @@ Each of these cost a boot cycle; check them before changing the pipeline.
 | Console | `loglevel=7` for the whole boot sends every Android init message to the console; the UART (or fbcon on the Duet) falls minutes behind and throttles boot | `loglevel=7` only until Android's early-init (`gbos.rc` writes `/proc/sys/kernel/printk` 4), so pstore's console record has the full kernel boot. No `console=ttyS0` on the Duet: nobody reads it without a SuzyQ cable, and at 115200 baud a full log would stall the kernel for seconds |
 | Kernel config | `make gki_defconfig`, then merging `duet.config` into that `.config`, kept every "default ARCH_MEDIATEK" symbol off, because the full `.config` already said `is not set`. `MTK_IRQ` (sysirq) was off, so no SoC interrupt worked on the Duet: no USB, so first-stage init timed out on the boot disk and panicked. QEMU can't catch this, since virt has no sysirq | `kernel.sh` merges the two fragments (`gki_defconfig` + `duet.config`) and then runs olddefconfig. `MTK_IRQ=y` is now listed in `duet.config` too |
 | Display (Duet) | mediatek-drm has no render node, so minigbm allocates on `card0`. The allocator service opens it first and becomes DRM master; drm\_hwcomposer (system:graphics, no CAP\_SYS\_ADMIN) then can't `SET_MASTER` ("DRM/KMS master access required"), and SurfaceFlinger aborts with "HWC did not hotplug". QEMU never shows it: minigbm uses virtio-gpu's render node | Kernel patch 0002: the graphics group may take master over. Look for "takes DRM master over" in dmesg |
-| Bluetooth | The krane DTS asks `btqca` for `qca/nvm_00440302_i2s.bin`, which linux-firmware doesn't have, and there's no fallback | Install linux-firmware's `nvm_00440302_i2s_eu.bin` under that name (`vendor.sh`) |
+| Bluetooth | The krane DTS asks `btqca` for `qca/nvm_00440302_i2s_eu.bin`: `mt8183-kukui-krane.dtsi` overrides the base `mt8183-kukui.dtsi`'s `nvm_00440302_i2s.bin`. Boots 8b and 9 had the file renamed to the base name (read from the wrong DTS file): "QCA Failed to request file", no controller | Install linux-firmware's `nvm_00440302_i2s_eu.bin` under its own name (`vendor.sh`, boot 10). Check the compiled DTB (`dtc -I dtb`), not one source file |
 | Input (Duet) | The panel is portrait-native and the display is turned 270 degrees, but touch isn't turned with it: swipes arrive 90 degrees off (seen by the kukui port) | IDC `touch.orientation = ORIENTATION_270` for `Vendor_27c6_Product_0e30/0e31` |
 | SELinux labels | `sed -i` on a staged file replaces it with a new one without the `security.selinux` xattr (and may change its mtime and mode). Permissive mode doesn't notice; enforcing would refuse the file | Edit staged files with `sedl` in `vendor.sh` (restores the label). `vendor.sh` fails if any staged file ends up unlabeled. `graft.sh` sets the product `build.prop`'s label and mtime back by hand |
 | Rescue Party | On a userdebug system it only stays off while a USB gadget is connected. The Duet has none, so a crash loop ends in "reboot recovery", which on a Chromebook is a plain reboot: the evidence is lost | `persist.sys.disable_rescue=true` in vendor `build.prop` |
@@ -379,13 +380,14 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [x] Wi-Fi: works (Dec 6), connected during setup on a first boot. If `wlan0` is ever missing on a first boot:
   the SDIO firmware download timed out during the first-boot disk writes (kukui port); unbind/bind
   `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
-- [ ] Bluetooth: firmware, `8250.nr_uarts=4`, the `hci_uart` load, the rfkill rule and the APCF property are in
-  the boot 9 image (QEMU: the HAL waits for `hci0`). Check on the Duet that `hci0` comes up configured and the
-  HAL takes it over the mgmt socket. If it comes up unconfigured, boot 10's `gbos-btaddr` (tools/gbos-btaddr.c) sets
+- [ ] Bluetooth: boot 9 (Duet) got the UART up and `hci0` registered, then btqca found no NVM file: the krane DTS
+  asks for `qca/nvm_00440302_i2s_eu.bin` and we had installed it renamed. Boot 10 installs it under that name.
+  Check on the Duet that `hci0` comes up configured and the HAL takes it over the mgmt socket. If it comes up unconfigured, boot 10's `gbos-btaddr` (tools/gbos-btaddr.c) sets
   the address from the VPD (`bluetooth_mac0`) and reports in `vendor.gbos.bt`; it never logs the address.
-- [ ] Chrome on the Mali (boot 9: no Vulkan); brightness (boot 9: backlight chown): confirm on the Duet.
+- [x] Chrome on the Mali (boot 9: no Vulkan) and brightness (boot 9: backlight chown): both work (the user, boot 9).
 - [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
-- [ ] Audio: routes and the mic link are in the boot 10 image (`gbos-audio.sh`, vendor.sh step 7; COMPAT #3). The
+- [ ] Audio: no sound and no recording on boot 9 (the user; the kernel: "no backend DAIs enabled for Playback_1").
+  Routes and the mic link are in the boot 10 image (`gbos-audio.sh`, vendor.sh step 7; COMPAT #3). The
   emulator's HAL opens card 0, device 0 for playback (DL1, which reaches the speaker once `I2S3_CH1/2 DL1_CH1/2` are
   on) and for recording (no such capture device: `/dev/snd/pcmC0D0c` is made a link to `pcmC0D5c`, UL3, the DMIC
   route). QEMU has no card. Check on the Duet: sound from the speaker, a recording; if the card isn't card 0

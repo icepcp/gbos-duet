@@ -148,8 +148,10 @@ echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
 #    - Wi-Fi: QCA6174 on SDIO. ath10k + cfg80211/mac80211 are modules of our kernel (kernel.sh), loaded once
 #      /vendor/firmware (set as firmware path in init.ranchu.rc early-init) is mounted. Firmware and the Duet's
 #      board data ("variant=LE_Krane", which the upstream krane DTS selects) come from linux-firmware (sources.sh).
-#    - Bluetooth: QCA6174 on UART1. The krane DTS asks for qca/nvm_00440302_i2s.bin; linux-firmware's file for it
-#      is nvm_00440302_i2s_eu.bin. gbos.rc loads hci_uart; the UART itself needs 8250.nr_uarts on the command line
+#    - Bluetooth: QCA6174 on UART1. btqca loads qca/rampatch_00440302.bin and the NVM the device tree names:
+#      mt8183-kukui-krane.dtsi overrides the base kukui name to qca/nvm_00440302_i2s_eu.bin, linux-firmware's own
+#      name, so it goes in unrenamed (boots 8b and 9 had it renamed to the base name: "QCA Failed to request file",
+#      no NVM, setup timed out and the controller never came up). gbos.rc loads hci_uart; the UART itself needs 8250.nr_uarts on the command line
 #      (kernel/cmdline-duet.txt: GKI's 8250 has no ports, so neither UART probed until boot 9: -EINVAL).
 #      The emulator's HAL (user bluetooth) unblocks through /dev/rfkill, root-only until this rule, and finds hci0
 #      over the mgmt socket. The QCA6174A (ROME) answers the LE_ADV_FILTER (APCF) vendor query with a truncated
@@ -192,7 +194,7 @@ sudo mkdir -p $SV/firmware/ath10k/QCA6174/hw3.0
 sudo cp ~/gbos-duet/dl/fw/ath10k/QCA6174/hw3.0/{firmware-sdio-6.bin,board-2.bin} $SV/firmware/ath10k/QCA6174/hw3.0/
 sudo mkdir -p $SV/firmware/qca
 sudo cp ~/gbos-duet/dl/fw/qca/rampatch_00440302.bin $SV/firmware/qca/
-sudo cp ~/gbos-duet/dl/fw/qca/nvm_00440302_i2s_eu.bin $SV/firmware/qca/nvm_00440302_i2s.bin
+sudo cp ~/gbos-duet/dl/fw/qca/nvm_00440302_i2s_eu.bin $SV/firmware/qca/
 echo "/dev/rfkill               0660   bluetooth  bluetooth" | sudo tee -a $SV/etc/ueventd.rc >/dev/null
 echo "bluetooth.le.disable_apcf_extended_features=1" | sudo tee -a $SV/build.prop >/dev/null
 KM=$(ls -d ~/gbos-duet/kernel/out/modules/lib/modules/* 2>/dev/null | head -1)
@@ -400,6 +402,12 @@ sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/s
 #    gbos_logs, label GBOS-LOGS); gbos-logsave writes each boot's kernel log and logcat there. ChromeOS's Files app
 #    shows it when the stick is in (and duet-logs.sh copies it). Runs wherever the partition exists (the Duet, and
 #    the USB image under QEMU); without it (QEMU's own disk) it exits at once.
+#    Mounted under /mnt/vendor, not straight under /mnt: vold, when it starts, unmounts every mount under /mnt/
+#    except /mnt/vendor, /mnt/product, /mnt/installer and /mnt/androidwritable (VolumeManager::start, "Tearing
+#    down stale mount"). The logger starts first and races it: on the Duet's boot 9 vold won, the mount went
+#    within milliseconds and the whole boot's logs went to a folder in RAM (the partition stayed as built; boots 7
+#    and 8 won the race). Checked in QEMU with a second vold run by hand: a mount at /mnt/x went, /mnt/vendor/x
+#    stayed. If the mount ever goes anyway, the logger says so once in the kernel log (pstore keeps it).
 #    It was FAT32 until boot 7: on the Duet's boots 5 and 6 nothing Android wrote to it through the mounted FAT
 #    reached the stick (boot 6: byte for byte as built, apart from fsck_msdos's own write), while Android's ext4
 #    /metadata on the same stick kept everything (notes/FINDINGS.md). Boot 7 made it ext4, and the whole session
@@ -411,7 +419,7 @@ sudo tee $SV/bin/gbos-logsave.sh >/dev/null <<'EOF'
 # init starts this at on init, post-fs-data and boot completed. A start while it runs does nothing, so the later
 # ones only act if an earlier one died. Each step goes to the kernel log at level 3 (the panel, and pstore's
 # console record after a warm reboot), and /dev/.gbos-logsave keeps the last step for a later start to report.
-P=/dev/block/by-name/gbos_logs; M=/mnt/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave
+P=/dev/block/by-name/gbos_logs; M=/mnt/vendor/gbos_logs; KEEP=8; ST=/dev/.gbos-logsave
 umask 022   # files 644, folders 755: ChromeOS's Files app reads them as chronos
 K() { echo "<$1>gbos-logsave: $2" > /dev/kmsg; }
 step() { echo "$*" > $ST; K 3 "$*"; }
@@ -472,8 +480,10 @@ bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
 trap bye TERM
 # Flush often, so a hang or a power-off loses seconds, not minutes. If the partition fills up anyway (logcat is
 # capped at 72 MiB a boot, the kernel log isn't), drop the oldest other boot.
+gone=0
 while :; do
   sleep 15 & wait $!   # (wait, so a SIGTERM runs bye at once)
+  [ $gone = 1 ] || grep -q " $M " /proc/mounts || { gone=1; step "the partition is no longer mounted on $M at $(up) s: this boot's logs since then are in RAM only"; }
   sync; chmod -R a+rX $D 2>/dev/null   # logcat makes its files 640
   set -- $(df -k $M | tail -n 1)
   if [ "${4:-0}" -lt 65536 ]; then set -- $M/boot-*; [ $# -gt 1 ] && rm -rf "$1"; fi

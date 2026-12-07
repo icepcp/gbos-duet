@@ -38,9 +38,9 @@ fetch() {
   local LFC=f567178d07c4873df35be4c7ae6bf2f3d289e860 W=$D/fw/ath10k/QCA6174/hw3.0; mkdir -p $W
   get "$LF/firmware-sdio-6.bin?id=$LFC" $W/firmware-sdio-6.bin sha256sum b5fc019e98de2035ae00feb7c7db332c6c417cb763a8007c774cedb2e515eb06
   get "$LF/board-2.bin?id=$LFC" $W/board-2.bin sha256sum 66e83dde1c9af535df1fcd17c72971a96a263357300e921b358d35a353227d60
-  # Duet Bluetooth (QCA6174 on UART): rampatch + NVM. The krane DTS asks btqca for "nvm_00440302_i2s.bin", a name
-  # linux-firmware doesn't have; its i2s variant is nvm_00440302_i2s_eu.bin (vendor.sh installs it under the DTS's
-  # name). The kukui LineageOS port ships the same file (same sha256).
+  # Duet Bluetooth (QCA6174 on UART): rampatch + NVM. The krane DTS asks btqca for "nvm_00440302_i2s_eu.bin"
+  # (mt8183-kukui-krane.dtsi overrides the base kukui name), which is this file. The kukui LineageOS port ships the
+  # same file (same sha256).
   local Q=$D/fw/qca; mkdir -p $Q
   get "${LF%/ath10k/*}/qca/rampatch_00440302.bin?id=$LFC" $Q/rampatch_00440302.bin sha256sum \
       7ac5eabe5775b8e031c2fd8c74476c8fd56a87d974d4d038aa32b58f542030b1
