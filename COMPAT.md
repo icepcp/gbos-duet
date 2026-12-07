@@ -74,9 +74,35 @@ Status words:
 | 28 | **Web pages in Chrome** | **Works** (boot 9, the user) | Pages and the tab strip flickered and never showed; the new tab page and the address bar were fine (the user). Chrome's GPU process crashed 14 times in 40 s: Chrome ran its own ANGLE on Vulkan, and the only Vulkan driver was the emulator's SwiftShader (CPU). SwiftShader can't export the sync fds Chrome asks for (`UNSUPPORTED: exportInfo->handleTypes 0x10`), so Chrome closed fd -1 (`Check failed: Bad file descriptor`, SIGTRAP), then null derefs. Boot 9 has no Vulkan driver on the Duet (`ro.hardware.vulkan` empty; the loader reads only that, `ro.board.platform` and `ro.vulkan.apex`) and no Vulkan features, so Chrome and apps use GLES on the Mali. QEMU can't show it: there Chrome draws through the system's own ANGLE (GL) and its GPU process never crashed | Duet: zero "GPU process has crashed"; a page shows. Vulkan for games later: the Mali's PanVK reports only Vulkan 1.0 on Bifrost v6 and must be forced (`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`, kukui port) |
 | 29 | **Dell's service apps** (repair mode, Tips, Task Manager) | **Broken**, minor | Each crashed once or twice (boot 8): "Failed to bind to vendor.google.desktop.serviceability.VendorServiceabilityService", a Dell vendor service our vendor doesn't have. Boot 11: only repair mode crashed, its boot receiver on users 0 and 10 (it reads the VPD through that service). system_server's own repair-mode service logs the missing VPD and carries on | Boot 13: repair mode removed (it's for sending a Googlebook in for service; not applicable on the Duet). Tips and Task Manager stay while they don't crash |
 | 30 | **Audio inputs that don't exist** | **Fixed** (boot 11 image; the user: no more phantom mic) | The emulator's audio policy declared an FM tuner and telephony RX/TX (Telecom listed `telephony_rx` and `fm_tuner` as input devices). The Duet has neither; boot 11 removed them from the audio policy | – |
+| 31 | **Printing** | **Missing** | mica's default print service (`IppPrintService`, a system_ext app) was never copied (handoff's optional item). Without it, Android offers no printers | Copy it from mica; check in QEMU that it registers |
+| 32 | **Linux terminal** (Googlebook's Terminal app: a Linux VM) | **Missing** | The image has the virtualization APEX (`com.android.virt`) and mica's desktop Terminal overlay. Our kernel has KVM off; the Duet's CPUs start at EL2 (boot 11), so the kernel could run VMs. 4 GB of RAM is tight for a VM next to Android | Research: KVM on, the `hypervisor` boot properties, then a Duet test (QEMU can't run VMs inside its emulated CPU) |
+| 33 | **Play Protect certification, Play Integrity** | **Untested** | The device presents itself as mica ("XPS Googlebook"), with `ro.debuggable=1` and an orange (unlocked) verified boot state. The basic Play Integrity verdict may pass; the device and strong verdicts need hardware-backed security (see "What the Duet can't have") | Check Play Store › Settings › About › "Play Protect certification"; an integrity-checker app |
 | – | Keyboard cover, touchpad | **Out of scope** | The user has no keyboard cover (keylayout stays in, it costs nothing) | – |
 | – | Headphone jack | **Out of scope** | Krane has none | – |
 | – | USI pen | **Out of scope** | The user has no pen to test with (Dec 6). The kernel side is the same Goodix device as touch | – |
+
+## What the Duet can't have
+
+Limits of the hardware or of how Google ships Googlebook, not bugs we can fix (Dec 7):
+
+- **Hardware-backed security.** A real Googlebook keeps its keys, lock-screen PIN and disk-encryption keys in a
+  security chip or a TEE. The Duet has no TEE Android can use. Its own security chip (Cr50) runs Google-signed
+  ChromeOS firmware that can't be replaced. So KeyMint and Gatekeeper are software (the emulator's), and the PIN
+  isn't rate-limited by hardware. Consequences:
+  - **Play Integrity's device and strong verdicts** (#33) need a locked, verified boot and a hardware-backed key. Some
+    banking apps and games refuse to run, and Google Wallet's tap to pay needs them too (the Duet has no NFC
+    anyway).
+  - **Widevine L1** (DRM keys in a TEE) is impossible, so L3 only: streaming apps play in SD at most, and some
+    refuse to install or play.
+- **Google's own system updates.** Googlebook updates are built for Dell's (or HP's) hardware, partition layout and
+  keys. Ours come from rebuilding with Google's newer images (#22), so security patches arrive when we rebuild.
+- **Hardware the Duet doesn't have:** fingerprint or face unlock, NFC, cellular, GPS, a headphone jack. (Pen and
+  keyboard cover exist for the Duet, but the user has neither: out of scope above.)
+- **Hardware-bound speed and AI.** 4 GB of RAM and a 2019 mid-range chip (ARMv8.0) against Googlebooks' newer chips
+  and more memory: less multitasking. On-device AI models that need newer hardware or more memory probably won't
+  run (untested); cloud features such as the Gemini app don't depend on it.
+- **Future Googlebook-only app updates** could use instructions the Duet's CPU lacks. Today's images are clean
+  (`apk_isa_scan.sh`); rerun the scan when apps change.
 
 ## Errors and warnings in the logs
 
