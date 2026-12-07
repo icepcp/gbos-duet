@@ -387,7 +387,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   the HAL absent. Our scripts and the two mica HALs still run as `su`:
   domains of their own come after that.
 - [ ] Optional: copy the three mica-only system apps (GameControlsInputProcessorService, IppPrintService, Protips).
-- [ ] Optional: the CellBroadcastReceiver crash on boot (no modem) is harmless, but could be removed.
+- [ ] The Cell Broadcast apps (no modem): the receiver crashes on boot, and under QEMU load their service ANR'd in
+  the network stack's process. That got the network stack killed, and system_server restarted ("Lost network
+  stack"; notes/FINDINGS.md, "SELinux" section). Remove them, or at least the service that runs in networkstack.
 
 **Duet bring-up (live USB):**
 

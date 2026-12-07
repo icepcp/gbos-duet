@@ -1157,8 +1157,16 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
     `IHciProxy/default`). That was the `service list` hang in the QEMU enforcing runs. A check of every registered
     service with a timeout found only those two hung; mica's newly named services answer at once.
   - Proposed fix, after boot 11's results: start the HAL only once gbos-bt.sh has a working controller, instead of
-    at boot. Then no controller means no HAL, rather than a HAL spinning a core. Test first in QEMU how the Bluetooth
-    stack behaves with the HAL absent and Bluetooth switched on.
+    at boot. Then no controller means no HAL, rather than a HAL spinning a core.
+  - **The stack with the HAL absent (QEMU, Dec 7).** With Bluetooth on, I stopped the HAL (`stop
+    vendor.bluetooth-default`) and watched for 2 minutes:
+    - The stack (`bluetooth` domain) waited in `waitForService` ("Waited one second for ...IBluetoothHci/default").
+      It didn't crash or ANR.
+    - servicemanager asked init about every 10 s to start the HAL as a lazy service. init refused ("Could not find
+      'aidl/...IBluetoothHci/default' for ctl.interface_start"): the emulator's HAL rc declares no `interface`
+      line. Keep it that way, or the lazy start would bring back the spin when there's no controller.
+
+    Waiting costs nothing, so the fix looks safe. Still to check: what Settings shows while the stack waits.
   - Compared with the kukui LineageOS port, whose Bluetooth works on this tablet (a Bluetooth mouse; their kernel is
     postmarketOS's 6.18.28): their krane sku176 DTB's UART and Bluetooth nodes are identical to ours (extracted from
     the FIT in their release image), their `rampatch_00440302.bin` and `nvm_00440302_i2s_eu.bin` are byte-identical to
@@ -1364,6 +1372,15 @@ own trigger, and there's no check. A cold permissive QEMU boot confirms it:
 - after `logd-auditctl` the limit read 5/s and was back to none 4 s later;
 - init logged no `user_avc`;
 - `info.txt` records both runs, and its labels line names any node the device lacks.
+
+**A system_server restart under QEMU (Dec 7, warm enforcing boot) that isn't ours.** The load average reached ~57,
+and service-start ANRs piled up in unrelated apps: Contacts, Downloads, Play Store, Android System Intelligence,
+Cell Broadcast, SystemUI. Then ActivityManager killed `com.android.networkstack.process` for a background ANR. The
+work that timed out was Cell Broadcast's service, which runs in that process. system_server crashes on purpose
+when the network stack dies ("Lost network stack"), so the whole framework restarted. Memory was fine (2.9 GB
+available). This is CPU starvation under QEMU's emulated CPU. One thing to note for the Duet: with no modem,
+Cell Broadcast does nothing useful, yet its service hanging is enough to restart the system. That's one more
+reason to remove the Cell Broadcast apps (handoff's optional item).
 
 **QEMU, enforcing** (`GUEST=usb SELINUX=enforcing`, the Duet command line otherwise):
 - **Run 1 (cold) never got a console.** QEMU's console, `/dev/ttyAMA0`, had no file_contexts entry, so it was plain
