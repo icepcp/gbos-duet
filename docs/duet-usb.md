@@ -93,6 +93,29 @@ list six partitions, the first named `KERN-A` and the last `gbos_logs` (images b
 On Windows, decompress the `.zst` (7-Zip with the zstd plugin, or PeaZip), then write the `.img` with balenaEtcher
 or Rufus (DD mode).
 
+### Updating a stick and keeping your data (from boot 10's image)
+
+A full write wipes Googlebook's data: setup, accounts, Wi-Fi, apps. A newer image can instead go onto a stick that
+already has one, and keep all of that. `scripts/duet-update.sh` takes the same `.img.zst` file and writes only the
+partitions a new build changes: KERN-A (the kernel), vbmeta and super (system, vendor, product). metadata (the
+encryption key), userdata and GBOS-LOGS stay as they are. From ChromeOS's VT2, after downloading and checking the
+image as above:
+
+```
+lsblk -d -o NAME,SIZE,TRAN,MODEL         # the stick is the "usb" one, e.g. sda
+curl -fsSL https://raw.githubusercontent.com/icepcp/gbos-duet/master/scripts/duet-update.sh | sudo bash -s -- ~/Downloads/gbos-duet-usb.img.zst /dev/sda
+```
+
+- It refuses an internal disk (`mmcblk*`, `nvme*`) and anything not on USB, and asks before writing (type `yes`).
+- It compares the stick's partition table with the image's and refuses on any difference: such an image needs a
+  full write. Every build since boot 7 has the same table (`build_usb.sh` fixes the sizes and GUIDs).
+- It writes about 7.1 GiB, then reads it back and checks it against the image.
+- Android's first boot afterwards is a post-update boot: it rescans and recompiles apps once, so it takes a few
+  minutes longer. (`rebuild.sh` tags the vendor fingerprint with a hash of the system partitions, so Android sees
+  the change. It leaves `ro.build.fingerprint`, which Google's services see, alone.)
+- Only forward: an older image over newer data isn't supported. If Googlebook doesn't come up after an update,
+  a full write starts over (and wipes the data).
+
 ## 3. Boot it
 
 1. Plug in the stick (and the hub), then power on.

@@ -46,6 +46,10 @@ sudo rm -f $SV/etc/init/android.hardware.sensors-service-multihal.rc $SV/etc/vin
 sudo rm -f $SV/bin/bt_vhci_forwarder
 sedl '/^service bt_vhci_forwarder /,/^$/d' $SV/etc/init/hw/init.ranchu.rc
 if sudo grep -q bt_vhci_forwarder $SV/etc/init/hw/init.ranchu.rc; then echo "bt_vhci_forwarder still in init.ranchu.rc" >&2; exit 1; fi
+# ranchu-adb-start (at boot completed) sets adb_enabled=1 ("enables Adb-over-USB which is wrong but this is all we
+# have", its own comment): only where adb is wanted, androidboot.gbos.adbtcp=1 (gbos.rc, step 7, COMPAT.md #1).
+sedl 's/^on sys-boot-completed-set$/on sys-boot-completed-set \&\& property:ro.boot.gbos.adbtcp=1/' $SV/etc/init/hw/init.ranchu.rc
+sudo grep -q '^on sys-boot-completed-set && property:ro.boot.gbos.adbtcp=1$' $SV/etc/init/hw/init.ranchu.rc
 
 # 3b. Only the Duet's hardware. The emulator's vendor describes a phone (handheld_core_hardware.xml) and simulates its
 #    parts, so Android believed in a fingerprint reader (setup offered to enroll one: boot 7), three cameras (a
@@ -213,10 +217,27 @@ on early-init
 
 # The Duet boots with loglevel=7 so that pstore's console record (and the panel) carry the whole kernel boot and
 # first-stage init. Once Android proper starts, warnings only: init and SELinux (permissive) would flood the console.
-# adb over TCP (:5555, no keys) only where run_qemu.sh asks for it (QEMU forwards it to the build host's loopback).
-# On the Duet it was a root shell for anyone on the same Wi-Fi (COMPAT.md #1); the build host can't reach it anyway.
+# adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
+# unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).
+# On boots 6-9 the Duet's adbd listened on tcp:5555 over Wi-Fi and advertised itself by mDNS: the emulator's
+# defaults switch adb on (persist.sys.usb.config=adb, ranchu-adb-start's adb_enabled=1), and with no USB gadget
+# (the Duet's port is host-only) adbd falls back to tcp:5555 by itself, whatever service.adb.tcp.port says.
+# So, without adbtcp=1: adb stays off (the default USB config "none"; ranchu-adb-start runs only with adbtcp=1, step 3),
+# and if someone switches USB debugging on, adbd listens on vsock only, never on a network. (The kernel has vsock
+# loopback, so apps could still reach that; real keys are the later fix, handoff.md.)
+on early-init
+    setprop service.adb.listen_addrs vsock:5555
+
 on early-init && property:ro.boot.gbos.adbtcp=1
-    setprop service.adb.tcp.port 5555
+    setprop service.adb.listen_addrs tcp:5555,vsock:5555
+
+# After load_persist_props (post-fs-data), before system_server's AdbService reads it; it overrides a value persisted
+# by an earlier build on the same stick (data-keeping updates) and the system build.prop's default (adb).
+on zygote-start
+    setprop persist.sys.usb.config none
+
+on zygote-start && property:ro.boot.gbos.adbtcp=1
+    setprop persist.sys.usb.config adb
 
 on early-init && property:ro.boot.gbos.target=duet
     write /proc/sys/kernel/printk 4
@@ -237,12 +258,57 @@ on early-boot && property:ro.boot.gbos.target=duet
     chmod 0664 /sys/class/backlight/backlight_lcd0/brightness
     chmod 0664 /sys/class/backlight/backlight_lcd0/bl_power
 
+# Speaker and microphone (COMPAT.md #3): gbos-audio.sh, below. The audio HAL opens its streams on demand, later.
+on boot && property:ro.boot.gbos.target=duet
+    start gbos-audio
+
+service gbos-audio /vendor/bin/gbos-audio.sh
+    user root
+    group root audio
+    oneshot
+    disabled
+    seclabel u:r:su:s0
+
 # Live USB: never enter system suspend. Suspend/resume can power-cycle USB, and the stick holds every partition.
 # (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
 on boot && property:ro.boot.gbos.target=duet
     write /sys/power/wake_lock gbos-no-suspend
 RC
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/init/gbos.rc
+# Speaker and microphone. The audio HAL is the emulator's (android.hardware.audio@7.1-impl.ranchu), which opens card 0,
+# device 0 for playback and for recording; nothing in it is configurable. On the Duet (mt8183_mt6358_ts3a227_max98357,
+# built in, card 0) device 0 is DL1 ("Playback_1"), so playback reaches the card, but the switches from DL1 to the
+# speaker amp (MAX98357A on I2S3) start off, and device 0 has no capture side: boot 8's one recording failed,
+# "cannot open device (0) for card (0)". The built-in mic is a DMIC through the MT6358's ADDA uplink into UL3,
+# "Capture_3", device 5 (the FE order of sound/soc/mediatek/mt8183/mt8183-mt6358-ts3a227-max98357.c). So, once the
+# card is up: the routes alsa-ucm-conf's mt8183_mt6358_ts3a227_max98357 uses (via the kukui port's notes; control
+# names checked in our kernel's mt8183-afe-pcm.c, mt8183-dai-i2s.c, mt8183-dai-adda.c and mt6358.c), and
+# /dev/snd/pcmC0D0c as a link to pcmC0D5c, so the HAL's recording opens the mic (tinyalsa doesn't check the device
+# number the kernel reports). Results in logcat (tag gbos-audio) and vendor.gbos.audio (info.txt).
+sudo tee $SV/bin/gbos-audio.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: the Duet's speaker and built-in mic routes (scripts/vendor.sh step 7)
+log() { /system/bin/log -t gbos-audio -p i "$*"; }
+i=0; while [ ! -e /dev/snd/controlC0 ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+card=$(sed -n 's/^ *0 \[\([^ ]*\) *\].*/\1/p' /proc/asound/cards 2>/dev/null)
+case "$card" in
+  mt8183*) ;;
+  *) log "card 0 is [${card:-none}], not the Duet's MT8183: no routes"; setprop vendor.gbos.audio "no MT8183 card 0 [${card:-none}]"; exit 0;;
+esac
+ok=0; bad=""
+set_ctl() { if /system/bin/tinymix -D 0 "$1" "$2" >/dev/null 2>&1; then ok=$((ok+1)); else bad="$bad [$1]"; fi; }
+set_ctl "I2S3_CH1 DL1_CH1" 1
+set_ctl "I2S3_CH2 DL1_CH2" 1
+set_ctl "MTKAIF_DMIC" On
+set_ctl "Mic Type Mux" DMIC
+set_ctl "UL3_CH1 ADDA_UL_CH1" 1
+set_ctl "UL3_CH2 ADDA_UL_CH2" 1
+mic=none
+if [ -e /dev/snd/pcmC0D5c ] && [ ! -e /dev/snd/pcmC0D0c ]; then ln -s pcmC0D5c /dev/snd/pcmC0D0c && mic=pcmC0D5c; fi
+log "card [$card] after ${i}s: $ok of 6 routes set${bad:+, failed:$bad}; recording device 0 -> $mic"
+setprop vendor.gbos.audio "card $card, routes $ok/6${bad:+ failed$bad}, mic $mic"
+EOF
+sudo chmod 755 $SV/bin/gbos-audio.sh; sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-audio.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
 # 8. Logs on the stick. Everything Android writes to /data is metadata-encrypted, and dmesg/logcat live in RAM, so
@@ -311,6 +377,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
+    echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,3 /proc/asound/pcm 2>/dev/null | tr '\n' ';')"
+    echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
   } >> $D/info.txt
   ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.

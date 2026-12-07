@@ -3,12 +3,15 @@
 # GUEST=usb boots the Duet live-USB image instead (see below).
 # Serial: out/serial.sock (log: out/serial.log). Monitor: out/mon.sock. VNC: localhost:5901.
 B=~/gbos-duet/build; O=$B/out; E=~/gbos-duet/dl/emu/arm64-v8a
+# ADBTCP=0 boots without androidboot.gbos.adbtcp=1, as the Duet does: adb then stays off (COMPAT.md #1), so use the
+# serial shell (scripts/gsh.py). The default, 1, gives adb on 127.0.0.1:5555.
+[ "${ADBTCP:-1}" = 1 ] && ADBTCP_ARG=androidboot.gbos.adbtcp=1 || ADBTCP_ARG=
 KERNEL=${KERNEL:-$E/kernel-ranchu}
 CMD="console=ttyAMA0 earlycon printk.devkmsg=on loglevel=1 androidboot.console=ttyAMA0 androidboot.hardware=ranchu \
 androidboot.boot_devices=a003e00.virtio_mmio androidboot.selinux=${SELINUX:-permissive} androidboot.serialno=GBOSDUET01 \
 androidboot.verifiedbootstate=orange androidboot.gbos.target=qemu androidboot.qemu=1 qemu=1 androidboot.lcd.density=160 \
 androidboot.hardware.gralloc=minigbm androidboot.hardwareegl=angle androidboot.hardware.vulkan=pastel \
-androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 androidboot.gbos.adbtcp=1 ${EXTRA_CMDLINE:-}"
+androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 ${ADBTCP_ARG} ${EXTRA_CMDLINE:-}"
 INITRD=${INITRD:-$O/initrd.img}
 DRIVE="-drive if=none,id=d0,file=$O/disk.raw,format=raw,cache=unsafe -device virtio-blk-device,drive=d0"
 if [ "${GUEST:-}" = usb ]; then
@@ -22,7 +25,7 @@ if [ "${GUEST:-}" = usb ]; then
   # ANGLE runs on, which the Duet doesn't have. adb over TCP, forwarded to the host's loopback.
   CMD="$(sed -e 's/console=tty0/console=ttyAMA0 earlycon/' -e 's/androidboot.console=ttyS0/androidboot.console=ttyAMA0/' \
     -e "s/%U/$U/" -e "s/androidboot.hardwareegl=mesa/androidboot.hardwareegl=${EGL:-angle}/" \
-    $HOME/gbos-duet/kernel/cmdline-duet.txt) androidboot.hardware.vulkan=pastel androidboot.gbos.adbtcp=1 ${EXTRA_CMDLINE:-}"
+    $HOME/gbos-duet/kernel/cmdline-duet.txt) androidboot.hardware.vulkan=pastel ${ADBTCP_ARG} ${EXTRA_CMDLINE:-}"
   # Boot a throwaway copy-on-write overlay, never the image itself: a boot formats userdata and stores a metadata
   # key, and the image must stay pristine for the stick. (OVERLAY_KEEP=1 resumes the previous overlay.)
   # WARM=1: put the overlay on top of a saved, completed first boot (scripts/qemu_warm_save.sh) instead of the bare
