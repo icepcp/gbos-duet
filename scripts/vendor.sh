@@ -138,8 +138,9 @@ echo "persist.sys.disable_rescue=true" | sudo tee -a $SV/build.prop >/dev/null
 
 # 7. Real hardware (Duet), harmless under QEMU. Kernel command line says which: androidboot.gbos.target=qemu|duet.
 #    - USB Ethernet: declare the feature so EthernetService runs DHCP on eth* (a USB-C hub's NIC carries adb
-#      while the Duet's only port holds the USB stick). adbd listens on :5555 only with androidboot.gbos.adbtcp=1,
-#      which only run_qemu.sh passes (gbos.rc below): on the Duet, network adb is off.
+#      while the Duet's only port holds the USB stick). service.adb.tcp.port is set only with
+#      androidboot.gbos.adbtcp=1, which only run_qemu.sh passes (gbos.rc below). That alone does NOT keep network
+#      adb off on the Duet: with no USB gadget, adbd falls back to tcp:5555 by itself (boot 8). Fix: boot 10.
 #    - Wi-Fi: QCA6174 on SDIO. ath10k + cfg80211/mac80211 are modules of our kernel (kernel.sh), loaded once
 #      /vendor/firmware (set as firmware path in init.ranchu.rc early-init) is mounted. Firmware and the Duet's
 #      board data ("variant=LE_Krane", which the upstream krane DTS selects) come from linux-firmware (sources.sh).

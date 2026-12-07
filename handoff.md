@@ -399,12 +399,15 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   DPI tops out at a 100 MHz pixel clock, so the kernel only offers modes up to 1080p30 / 720p60. Android side
   untested: drm\_hwcomposer hot-plug of a second display, and Googlebook's handling of it. No audio over it yet.
 - [ ] Trim RAM: zram tuning, preinstalled Google apps.
-- [ ] **adb has no authorization.** The emulator's system\_ext sets `ro.adb.secure=0`, and `/adb_keys` is a
-  dangling link to `/product/etc/security/adb_keys`. adbd listens on :5555 on every interface, so on the Duet's
-  Wi-Fi anyone on the network gets a shell, and `adb root` (checked Dec 6: a host with an unknown key connected).
-  Fix: `ro.adb.secure=1` plus the build host's key in `/product/etc/security/adb_keys` for QEMU. First check that
-  SystemUITitan shows the "Allow debugging?" prompt, or put the user's own key in too. Until then the docs say:
-  trusted networks only.
+- [ ] **adb has no authorization, and on the Duet it was on the Wi-Fi network (boot 8's logs, Dec 7). Boot 10.**
+  `ro.adb.secure=0` (the emulator's system\_ext), `/adb_keys` dangles, `ro.debuggable=1`: a connection gets root.
+  Our `androidboot.gbos.adbtcp` gate held (no `service.adb.tcp.port`, `gbos-net` never started), but adbd started
+  anyway (`sys.usb.config=adb`; the emulator's `ranchu-adb-start` sets `adb_enabled=1`) and, with no USB gadget,
+  fell back to tcp:5555 by itself, advertised by mDNS. Fix: on `ro.boot.gbos.adbtcp` != 1, keep adbd off or give it
+  no reachable listen address (`service.adb.listen_addrs`); verify in QEMU with `adbtcp` dropped from the command
+  line (nothing on :5555) and with it (adb as before). Gate on `adbtcp`, not `target`: `GUEST=usb` boots with
+  `target=duet` and needs adb as its fallback shell. Later, if the user wants adb on the Duet: `ro.adb.secure=1`
+  and their key. `docs/duet-usb.md` warns: home network only.
 - [x] Cleanup, done Dec 6 in `vendor.sh`: `init.ranchu.rc` started `vendor.dlkm_loader` at early-init even under
   our kernel (the Duet, and `GUEST=usb`). It tried the emulator kernel's modules from `/vendor/lib/modules` and
   `/system/lib/modules`, which all failed with "Exec format error" (`struct module` size mismatch), then aborted

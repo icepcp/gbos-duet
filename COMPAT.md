@@ -42,7 +42,7 @@ Status words:
 
 | # | Feature | Status | Evidence | Next step |
 | --- | --- | --- | --- | --- |
-| 1 | **adb security** | **Closed on the Duet** (boot 6 image) | Was: `ro.adb.secure=0`, no keys, adbd on :5555, so anyone on the same network got a root shell (checked in QEMU, Dec 6). Now adbd listens on TCP only with `androidboot.gbos.adbtcp=1`, which only `run_qemu.sh` passes. The build host can't reach the Duet anyway | If adb on the Duet is ever needed: keys, the user's key on the stick's FAT partition |
+| 1 | **adb security** | **Open on the Duet: fix in boot 10** | `ro.adb.secure=0`, no keys, so a connection gets a root shell. COMPAT said "closed since boot 6", but boot 8's logs show adbd listening on tcp:5555 over Wi-Fi and advertising itself by mDNS: with no USB gadget, adbd falls back to the network port by itself, whatever our `adbtcp` gate says (FINDINGS, "Boot 8"). Boots 6–9 all have it: use Googlebook on your home network only | Boot 10: adbd off or unreachable on the Duet unless `androidboot.gbos.adbtcp=1` (QEMU keeps it) |
 | 2 | **Graphics speed** (GPU) | **Works** (boot 5: "much smoother", the user; boot 8's logs: SurfaceFlinger draws with "Mesa, Mali-G72 (Panfrost), OpenGL ES 3.1 Mesa 25.3.3") | Mesa 25.3 Panfrost GLES from the kukui port. Boot 5 picked it per boot with a CPU fallback; the GPU worked, so boot 6 drops the fallback (the user: once the new feature works, remove the old one): the Duet always uses Mesa, QEMU keeps ANGLE | Boot 6: the renderer line in `info.txt`. Later: overlay planes (drm\_hwcomposer `generic` backend, min-fb-size patch), PanVK |
 | 3 | **Speaker and microphone** | **Untested**, almost certainly not working | The audio HAL is the emulator's (ranchu), and nothing sets the MT8183 mixer routes | Test the hardware path directly (routes + tone), then point a HAL at the card |
 | 4 | **Battery level and charging** | **Works** (boot 5) | Kernel `sbs-battery` + patch 0003; the HAL reads `/sys/class/power_supply`. Level shown; charges through the hub's PD port | Charging with the Duet's own charger directly; time-to-full and health later |
@@ -183,5 +183,13 @@ looked under `/proc/device-tree`, a symlink `find` doesn't follow, so they alway
 **Recovery:** anything stuck for more than about 10 minutes: hold power for 10 s, start ChromeOS, do step 5 anyway.
 ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, without these three fixes).
 
-**After this:** a stick update that keeps your data (no more redoing setup), newer Googlebook builds (the update
-plan in `handoff.md`), then speaker and microphone, sensors, and the hardware report.
+**After this, boot 10 (planned Dec 7):**
+1. **adb closed on the Duet** (#1, reopened: adbd listened on the Wi-Fi network on boots 6–8).
+2. **Boot 9's follow-ups:** if Bluetooth comes up without a usable address, set it from the VPD (a small tool);
+   whatever the Chrome and brightness logs show.
+3. **A stick update that keeps setup and your account** (rewrites the kernel and system only). Aimed for boot 10,
+   only if QEMU shows the kept data still mounts and decrypts after the system is rewritten.
+4. **Speaker and microphone.**
+
+Later: newer Googlebook builds (the update plan in `handoff.md`), sensors (auto-rotate, auto-brightness), Dell's
+service apps, the frame-buffer size patch, and the hardware report.

@@ -1000,3 +1000,16 @@ network time arrives; it's one boot.
   rebooted. Not seen on the Duet; nothing there walks `/proc/*/map_files`. Test scripts must not run `find /`.
 - **`find /proc/device-tree` finds nothing:** it's a symlink to `/sys/firmware/devicetree/base`, and `find` doesn't
   follow a symlink given as the start (no `-H`/`-L`). Device-tree probes use the real path.
+- **adb was open over Wi-Fi on the Duet (found Dec 7 in boot 8's logs).** COMPAT #1 said "closed since boot 6";
+  it wasn't. adbd logged "listening on tcp:5555" (and vsock:5555) and registered an `_adb._tcp` mDNS service once
+  Wi-Fi came up, with `ro.adb.secure=0` and `ro.debuggable=1`: anyone on the same network got a root shell, and
+  the Duet advertised itself. The `androidboot.gbos.adbtcp=1` gate in `gbos.rc` worked (`service.adb.tcp.port` was
+  unset, and `gbos-net` never started: no `init.svc.gbos-net`), but it doesn't matter:
+  - adbd starts because `sys.usb.config=adb` (`persist.sys.usb.config=adb`, the emulator's default), and the
+    emulator's `ranchu-adb-start` (`init.adb-start.ranchu.sh`, at boot completed) sets `adb_enabled=1`.
+  - With no USB gadget (`ro.adb.has_usb=0`, `sys.usb.configfs=0`: the Duet's port is host-only) and no TCP port
+    property, adbd's own fallback listens on the default tcp:5555 (AOSP `adbd main`: `!is_usb` → default port).
+    Gating the property can't stop that; adbd's start or its listen addresses must be changed.
+  - Fix for boot 10, gated on `ro.boot.gbos.adbtcp` (not `target`: `GUEST=usb` QEMU boots with `target=duet` and
+    needs adb on 127.0.0.1:5555 as its fallback shell). Boots 6–9 all have it; until boot 10 the user keeps
+    Googlebook to the home network.

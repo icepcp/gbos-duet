@@ -212,8 +212,9 @@ adb bugreport duet-bugreport.zip   # everything (takes a few minutes)
 ```
 
 `adb root` works (userdebug build). **Warning:** on this image adb asks for no confirmation (`ro.adb.secure=0`),
-so anyone on the same network can connect and get a root shell. Use it on your own network only, not on public
-Wi-Fi.
+so anyone on the same network can connect and get a root shell, and the Duet advertises it on the network. This
+is on whether you use it or not (boots 6–9). Take Googlebook online on your own network only, not on public Wi-Fi.
+Boot 10 turns network adb off on the Duet.
 
 ## What was tested
 
