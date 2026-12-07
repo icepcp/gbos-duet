@@ -187,12 +187,13 @@ ChromeOS on the eMMC is never touched. Boot 8's image is the fallback (stable, w
 
 ## Boot 10 (prepared Dec 7, before boot 9's results): adb closed, updates that keep data, sound
 
-**Candidate image** (Dec 7 05:37 build, "boot10rc3", archived
-`build/out/archive/gbos-duet-usb-20261207-boot10rc3.img.zst`): `.zst` sha256
-`f9eea0f2b3d76ea4de49e5c7f6636ffb4dd4781ca460a98d994c30b9bb07861b`, `.img`
-`fb322aa565e66ba0ab3dcfb1e77bfd7bb46f4cda5a99eba8e1f77241fa23540d`. rc1 (03:32) had items 1, 3, 4; rc2 (04:17) added
-the sensors HAL; rc3 the Bluetooth address step (both removed from the archive). System is the same in all three, so
-the update results below hold. Boot 9's results may add fixes
+**Image** (Dec 7 05:58 build, "boot10", archived `build/out/archive/gbos-duet-usb-20261207-boot10.img.zst`): `.zst`
+sha256 `2911f87fd665a5c7d5de7ef6e420ed5eb544078721a781591a7ef118c984699f`, `.img`
+`198b4f79ba4c002e6f5896390dd95ace1b76a3fe676af466ccba0a2c80ddf924`. Built up through three candidates (rc1 03:32:
+items 1, 3, 4; rc2: the sensors HAL; rc3: the Bluetooth address step; final: the info.txt sensor list), all
+removed from the archive. System is the same throughout, so the update results below hold. Auto-rotate is off by
+default (`accelerometer_rotation` 0, QEMU), so an unverified axis map can't turn the screen by itself: the briefing
+turns it on as a test. Draft briefing: `build/out/briefing-boot10.md`, sent only after boot 9's results. Boot 9's results may add fixes
 (below) and a rebuild. Not announced yet. `duet-update.sh` as tested: commit `f9cd547388f95a00d377ecdba707b94c1bdd8a82`; the briefing pins its
 download URL to that commit (`raw.githubusercontent.com/icepcp/gbos-duet/f9cd547388f9…/scripts/duet-update.sh`, full
 hash) and asks what QEMU couldn't cover: still signed in, Wi-Fi remembered, Chrome and the Play Store open.
