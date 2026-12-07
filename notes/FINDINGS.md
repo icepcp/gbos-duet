@@ -1208,3 +1208,11 @@ kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
   scaled, so scaling in place would double-scale or miss chunks. Other formats and gain 1 (the default) copy as
   before. The emulator HAL reads with `pcm_readi` (its strings), which goes through `.copy`. `gbos-audio.sh` sets 16,
   the kukui port's factor (+24 dB).
+- **Notifications from a boot script.** `cmd notification post` run as root (an init service in `u:r:su:s0`) prints
+  "posting for user 0" and the notification, returns 0, and nothing is posted (`cmd notification list`, QEMU).
+  Run as the shell user (`su 2000 cmd notification post ...`) it is posted under `com.android.shell`. Under QEMU the
+  guest was still in setup (`device_provisioned` 0); the shell-user post only listed after setup was marked
+  complete, though that may have been the slow TCG guest catching up.
+- **`gsh.py` hides kernel-log lines.** It drops every output line that starts with a kernel timestamp (to filter
+  console messages interleaving with the output), so `dmesg | grep ...` looks empty through it. Prefix the lines
+  (`| sed "s/^/> /"`).

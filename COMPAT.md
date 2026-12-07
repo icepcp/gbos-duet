@@ -258,8 +258,29 @@ The stick's logs survived for the first time since boot 8 (#24), and adb was clo
 
 ## Next boot (11): Bluetooth tries, microphone gain, no phantom inputs (Dec 7)
 
-The first kernel change since Dec 5. Built like boot 10, written with `duet-update.sh` over boot 10's stick.
-1. **Bluetooth (#5):** a kernel parameter for the QCA operating speed and `gbos-bt`, which tries 3 Mbaud twice, then
-   2 M, 1 M and 115200 baud, re-probing the chip between tries, and records the UART's error counters for each.
-2. **Microphone (#3):** a capture gain in the kernel's MediaTek PCM driver, ×16 on the Duet.
-3. **Phantom inputs (#30):** the FM tuner and telephony devices removed from the audio policy.
+**Image** (Dec 7 09:43 build, "boot11", archived `build/out/archive/gbos-duet-usb-20261207-boot11.img.zst`): `.zst`
+sha256 `ef182421a1e4b86b8292069561fb4f61c09c009e5b95376ccf2cbd91bc4beac3`, `.img`
+`f054b6b8191c77745a3b52bdae5e5584f359ac858cdab5f96e794796178f7400`. Briefing: `build/out/briefing-boot11.md`.
+The first kernel change since Dec 5 (`kernel/patches/0004`, `0005`). Vendor and KERN-A change; system, system_ext
+and product don't, so no post-update boot. Written with `duet-update.sh` over boot 10's stick.
+1. **Bluetooth (#5):** `hci_uart.qca_oper_speed` (the operating speed for the next setup) and the ROME chip powered
+   off on unbind (0004). `gbos-bt.sh` watches the boot's first power-on; if it fails (the driver's injected hardware
+   error, or 90 s), it unbinds, sets the next speed and binds: 3 Mbaud again, 3 Mbaud with the deep CPU idle states
+   off, 2 M, 1 M, 115200. The first that works stays. Per try: the UART's counters (`oe` overruns, `fe` framing
+   errors) and whether the HAL was running. A few minutes, at most ~10 (a try with no error line runs to its 90 s cap); a notification says when it's done. Results in
+   info.txt, logcat and the kernel log (tag `gbos-bt`).
+2. **Microphone (#3):** `snd_soc_mtk_common.capture_gain` (0005: the MediaTek PCM driver multiplies captured 16-bit
+   samples, saturating), set to 16 by `gbos-audio.sh`.
+3. **Phantom inputs (#30):** the FM tuner and telephony devices, mix ports and routes removed from the audio policy.
+4. **info.txt:** the sensor list and PCM names extracted properly (boot 10's lines were noise).
+
+**QEMU (USB guest, warm boot, Dec 7):** the guest ran the new kernel (built 09:21), and KERN-A holds the same Image
+(extracted from the built image's FIT: identical). `snd_soc_mtk_common.capture_gain` reads 1 and takes 16;
+`hci_uart.qca_oper_speed` reads 0 and takes 2000000. `gbos-bt` at boot (the USB guest has the Duet's command line):
+"no QCA Bluetooth UART here (driver: yes, device: none, speed parameter: yes)", and its line reached info.txt; its
+kernel-log markers are there for the failure check. Audio policy: the inputs are Built-In Mic and Remote Submix In
+(Android's internal capture, as before); audioserver up, no crashes. The notification: `cmd notification post` run as
+root is dropped without a word, as the shell user it's posted (and shown once setup is complete; seconds late under
+TCG), so `gbos-bt` posts through `su 2000` (found here; the image was rebuilt for it: that one line, which the QEMU guest
+never reaches, so no second boot; the command was checked by hand in the guest). The partition table is
+byte-identical to boot 10's, so `duet-update.sh` keeps the data.

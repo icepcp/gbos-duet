@@ -383,8 +383,9 @@ log() { /system/bin/log -t gbos-bt -p i "$*"; echo "gbos-bt: $*" > /dev/kmsg; ec
 uart() { grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(tx|rx|fe|pe|brk|oe|bo):[0-9]+' | tr '\n' ' '; }
 idle() { for f in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]/disable; do [ -e $f ] && echo $1 > $f; done; }
 hal() { pidof android.hardware.bluetooth-service.default >/dev/null && echo running || echo "not running"; }
+# (posted as the shell user: Android drops a root caller's `cmd notification post` without a word; QEMU, boot 11)
 finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
-  cmd notification post -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
+  su 2000 cmd notification post -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
 
 : > $OUT; chmod 644 $OUT
 dev=$(ls -d /sys/bus/serial/devices/serial*-* 2>/dev/null | head -1); dev=${dev##*/}
@@ -558,7 +559,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
-    echo "Bluetooth (gbos-bt): [$(getprop vendor.gbos.bt)] (its tries are appended below when it's done)"
+    echo "Bluetooth (gbos-bt): [$(getprop vendor.gbos.bt)] (its tries: "Bluetooth tries" in this file)"
     echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,2 /proc/asound/pcm 2>/dev/null | tr -s ' ' | tr '\n' ';')"
     sens=$(dumpsys sensorservice 2>/dev/null | grep -E '\| *type: android\.sensor\.' | sed -E 's/^[^)]*\) *//; s/ *\|.*type: android\.sensor\.([a-z_.]*).*/ (\1)/' | sort -u | tr '\n' ';')
     echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [${sens:-none}]"
