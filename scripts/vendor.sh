@@ -463,7 +463,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
     echo "Bluetooth address step: [$(getprop vendor.gbos.bt)]"
     echo "Audio: [$(getprop vendor.gbos.audio)]; PCM devices: $(cut -d: -f1,3 /proc/asound/pcm 2>/dev/null | tr '\n' ';')"
-    echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], $(dumpsys sensorservice 2>/dev/null | grep -m1 -E 'Total [0-9]+ h/w sensors|Sensor List:' )"
+    echo "Sensors: IIO [$(cat /sys/bus/iio/devices/iio:device*/name 2>/dev/null | tr '\n' ' ')], multihal [$(getprop init.svc.vendor.sensors-hal-multihal)], registered [$(dumpsys sensorservice 2>/dev/null | grep -E '^0x[0-9a-fA-F]+\)|No Sensors' | cut -d'|' -f1,4 | tr -s ' ' | tr '\n' ';')]"
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
   } >> $D/info.txt
   ) &
