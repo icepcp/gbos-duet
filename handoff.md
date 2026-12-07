@@ -380,21 +380,17 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [x] Wi-Fi: works (Dec 6), connected during setup on a first boot. If `wlan0` is ever missing on a first boot:
   the SDIO firmware download timed out during the first-boot disk writes (kukui port); unbind/bind
   `ath10k_sdio`, or reprobe it from `gbos.rc` after boot.
-- [ ] Bluetooth: boot 9 (Duet) got the UART up and `hci0` registered, then btqca found no NVM file: the krane DTS
-  asks for `qca/nvm_00440302_i2s_eu.bin` and we had installed it renamed. Boot 10 installs it under that name.
-  Check on the Duet that `hci0` comes up configured and the HAL takes it over the mgmt socket. If it comes up unconfigured, boot 10's `gbos-btaddr` (tools/gbos-btaddr.c) sets
-  the address from the VPD (`bluetooth_mac0`) and reports in `vendor.gbos.bt`; it never logs the address.
+- [ ] Bluetooth: boot 10 (Duet) loads the NVM and completes setup, then the first long reply (Read Local Supported
+  Commands, ~71 bytes) never arrives whole and `hci0` never comes up (FINDINGS, "Boot 10 on the Duet"). Boot 11 measures
+  and tries speeds on the Duet (`gbos-bt`). The HAL busy-waits at ~98% of a core while Bluetooth is on and `hci0` is
+  missing.
 - [x] Chrome on the Mali (boot 9: no Vulkan) and brightness (boot 9: backlight chown): both work (the user, boot 9).
 - [ ] Dell's service apps (repair mode, Tips, Task Manager) crash binding `VendorServiceabilityService`: stub or disable.
-- [ ] Audio: no sound and no recording on boot 9 (the user; the kernel: "no backend DAIs enabled for Playback_1").
-  Routes and the mic link are in the boot 10 image (`gbos-audio.sh`, vendor.sh step 7; COMPAT #3). The
-  emulator's HAL opens card 0, device 0 for playback (DL1, which reaches the speaker once `I2S3_CH1/2 DL1_CH1/2` are
-  on) and for recording (no such capture device: `/dev/snd/pcmC0D0c` is made a link to `pcmC0D5c`, UL3, the DMIC
-  route). QEMU has no card. Check on the Duet: sound from the speaker, a recording; if the card isn't card 0
-  (a USB audio device at boot), the script reports it and sets nothing.
-- [ ] Sensors: the boot 10 image has a sensors HAL: the emulator's multihal with the kukui port's IIO sub-HAL
-  (vendor.sh step 7b; COMPAT #8). QEMU: clean with no sensors. On the Duet: auto-rotate direction (axis map in
-  `/vendor/etc/sensors/sensor_hal_configuration.xml`, ours), adaptive brightness, info.txt "Sensors:".
+- [ ] Audio: the speaker works (boot 10). The microphone is far too quiet: the DMIC has no codec gain and the
+  emulator HAL adds none (boot 11: a kernel capture gain, ×16 like the kukui port). The emulator policy's FM tuner and
+  telephony inputs show up as a phantom "external microphone" (boot 11: removed).
+- [x] Sensors: auto-rotate and adaptive brightness work (boot 10): the emulator's multihal with the kukui port's IIO
+  sub-HAL, our identity axis map.
 - [ ] GPU: Panfrost is in the kernel. Needs Mesa (GLES/Vulkan via PanVK) for Android, built for ARMv8.0, and
   the drm\_hwcomposer `generic` backend with overlay planes. The kukui port's Mesa 25.3 build is a graft
   candidate.

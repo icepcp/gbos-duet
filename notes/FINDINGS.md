@@ -1123,3 +1123,45 @@ recording. Only the kernel console in pstore came back: the stick's log partitio
   the kernel is involved, boot 8's logs); boot 10 links it to device 5.
 - Also in the console: vold "failed" during the user's restart and init went on with its shutdown ("Service vold
   has 'reboot_on_failure' option and failed"), as on boot 8: harmless here, the restart completed.
+
+## Boot 10 on the Duet: data kept through the update; speaker, sensors work; Bluetooth and the mic (Dec 7)
+
+The user updated boot 9's stick to boot 10 with `duet-update.sh` (pinned to `f9cd547`, short hash) and booted it at
+08:39 UTC. **Setup, account, Wi-Fi and apps were all still there** ("works amazingly"). **The speaker plays,
+auto-rotate turns the right way and adaptive brightness dims.** The microphone is far too quiet, an "external
+microphone" is offered that doesn't exist (picking it gives loud noise), and Bluetooth still won't turn on. The stick
+kept the whole boot's logs (17 MB of logcat): the `/mnt/vendor` mount held.
+
+- **Bluetooth: setup completes, then the link breaks.** btqca downloaded the rampatch and the NVM (right name now) and
+  said "QCA setup on UART is completed" at 17.99 s. At 18.05 s: "Frame reassembly failed (-84)" and "Received
+  unexpected HCI Event 0x00"; at 20.07 s "command 0x1002 tx timeout", then "crash the soc to collect controller dump"
+  and at 52 s "Injecting HCI hardware error event", after which nothing. The core's init sends Reset, Read Local
+  Features, Read Local Version and Read BD Address first (short replies, all answered), then Read Local Supported
+  Commands (0x1002), whose reply is ~71 bytes: the first long reply is the one that never arrives whole. Setup itself
+  only ever gets short replies. Because that first power-on failed, `hci0` stays in setup: Android's mgmt index lists
+  never show it, `gbos-btaddr` reported "no controller after 40 s", and the HAL, once the user turned Bluetooth on,
+  waited at ~98% of a core (90% in the kernel), a busy loop.
+  - Compared with the kukui LineageOS port, whose Bluetooth works on this tablet (a Bluetooth mouse; their kernel is
+    postmarketOS's 6.18.28): their krane sku176 DTB's UART and Bluetooth nodes are identical to ours (extracted from
+    the FIT in their release image), their `rampatch_00440302.bin` and `nvm_00440302_i2s_eu.bin` are byte-identical to
+    ours, the CPU idle states match, and `hci_qca.c`, `btqca.c`, `8250_mtk.c`, `hci_serdev.c` and serdev differ from
+    our 6.12 only in API renames, new chips and an SSR fix. The 8250 core (`8250_port.c`, ~1150 changed lines) and
+    `serial_core.c` changed a lot. Their modules sit in a `vendor_dlkm` partition we haven't extracted.
+  - Ruled out: the speed. 3 Mbaud from the 26 MHz clock uses `8250_mtk`'s fractional divider (fraction 7: L 0x77,
+    M 1), so it's exact. Flow control: `hci_qca` enables RTS/CTS when it opens the port (`hci_uart_set_flow_control(hu,
+    false)` enables: the argument means "disable"). The NVM's own tag 17 already asks for 3 Mbaud with IBS on
+    (`82 01 0e ...`), tag 27 deep sleep on, matching what the driver writes.
+  - Left: bytes lost on long bursts (RX overrun despite flow control, or interrupt latency), or something
+    intermittent. Boot 11 measures it on the Duet: the UART's `oe`/`fe`/`brk` counters around each try, retries at
+    3 Mbaud, then slower speeds.
+- **The microphone level.** `gbos-audio` set all six routes and linked recording device 0 to device 5. The recording
+  opened and ran without errors (the HAL's TinyalsaSource). The level is the hardware's: the DMIC path has no codec
+  gain (`PGA Volume` is for the analog mics; the AFE's hardware gain blocks are on the playback side). The kukui
+  port's AIDL HAL multiplies each captured sample by 16 ("The built-in DMIC has no codec gain. Speech peaks far below
+  full scale"), and ChromeOS's CRAS applies a capture gain from its UCM. The emulator HAL we run has none (its
+  `setGain` only attenuates). Boot 11: a capture gain in the kernel's MediaTek PCM driver.
+- **The phantom input.** The emulator's `primary_audio_policy_configuration.xml` declares an FM tuner and telephony
+  RX/TX as attached devices; Telecom's log lists `telephony_rx` and `fm_tuner` among the inputs. No wired headset was
+  ever reported (WiredAccessoryManager: "plugged in: false"). The Duet sku176 has no headphone jack.
+- **Sensors**: `cros-ec-accel`, `cros-ec-gyro`, `cros-ec-light` (and the auxadc) under IIO; the identity axis map is
+  right. **adb**: adbd stopped, USB config `none`, listening on vsock only.
