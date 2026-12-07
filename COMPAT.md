@@ -258,9 +258,9 @@ The stick's logs survived for the first time since boot 8 (#24), and adb was clo
 
 ## Next boot (11): Bluetooth tries, microphone gain, no phantom inputs (Dec 7)
 
-**Image** (Dec 7 09:43 build, "boot11", archived `build/out/archive/gbos-duet-usb-20261207-boot11.img.zst`): `.zst`
-sha256 `ef182421a1e4b86b8292069561fb4f61c09c009e5b95376ccf2cbd91bc4beac3`, `.img`
-`f054b6b8191c77745a3b52bdae5e5584f359ac858cdab5f96e794796178f7400`. Briefing: `build/out/briefing-boot11.md`.
+**Image** (Dec 7 09:51 build, "boot11", archived `build/out/archive/gbos-duet-usb-20261207-boot11.img.zst`): `.zst`
+sha256 `ed3d10f62fe9d24574ab2785d1a0e6a9fd3f377c56e44b2e711223e6accf57d7`, `.img`
+`1a2053eeac6b63bfbd64f3547f3d3371163e681c28c4a0f9316674557fee9edf`. Briefing: `build/out/briefing-boot11.md`.
 The first kernel change since Dec 5 (`kernel/patches/0004`, `0005`). Vendor and KERN-A change; system, system_ext
 and product don't, so no post-update boot. Written with `duet-update.sh` over boot 10's stick.
 1. **Bluetooth (#5):** `hci_uart.qca_oper_speed` (the operating speed for the next setup) and the ROME chip powered
@@ -268,9 +268,14 @@ and product don't, so no post-update boot. Written with `duet-update.sh` over bo
    error, or 90 s), it unbinds, sets the next speed and binds: 3 Mbaud again, 3 Mbaud with the deep CPU idle states
    off, 2 M, 1 M, 115200. The first that works stays. Per try: the UART's counters (`oe` overruns, `fe` framing
    errors) and whether the HAL was running. A few minutes, at most ~10 (a try with no error line runs to its 90 s cap); a notification says when it's done. Results in
-   info.txt, logcat and the kernel log (tag `gbos-bt`).
+   info.txt, logcat and the kernel log (tag `gbos-bt`). Our kernel panics on an oops and reboots at once
+   (`PANIC_ON_OOPS`, `PANIC_TIMEOUT=-1`): a marker on `/data` (`/data/vendor/gbos-bt-v1.reprobe`) exists only while an
+   unbind and bind are under way, and a boot that finds it makes no re-probes, so an oops there can't restart the
+   Duet at every boot. The loop was checked on the host with stubs (all six tries failing; a stick with the marker).
 2. **Microphone (#3):** `snd_soc_mtk_common.capture_gain` (0005: the MediaTek PCM driver multiplies captured 16-bit
-   samples, saturating), set to 16 by `gbos-audio.sh`.
+   samples, saturating), set to 16 by `gbos-audio.sh`. Playback now goes through the same new `.copy` callback (a
+   plain copy, as ALSA's default), not yet run on the Duet: if the speaker goes silent in boot 11, look there first,
+   not at the routes.
 3. **Phantom inputs (#30):** the FM tuner and telephony devices, mix ports and routes removed from the audio policy.
 4. **info.txt:** the sensor list and PCM names extracted properly (boot 10's lines were noise).
 
@@ -282,5 +287,7 @@ kernel-log markers are there for the failure check. Audio policy: the inputs are
 (Android's internal capture, as before); audioserver up, no crashes. The notification: `cmd notification post` run as
 root is dropped without a word, as the shell user it's posted (and shown once setup is complete; seconds late under
 TCG), so `gbos-bt` posts through `su 2000` (found here; the image was rebuilt for it: that one line, which the QEMU guest
-never reaches, so no second boot; the command was checked by hand in the guest). The partition table is
+never reaches, so no second boot; the command was checked by hand in the guest). The 09:51 build adds the re-probe
+guard and the HAL check (`pgrep -f`: the HAL's process name is cut to 15 characters) to `gbos-bt.sh`, again past the
+point the QEMU guest reaches; earlier candidates removed from the archive. The partition table is
 byte-identical to boot 10's, so `duet-update.sh` keeps the data.

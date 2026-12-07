@@ -382,7 +382,7 @@ OUT=/dev/gbos-bt.txt
 log() { /system/bin/log -t gbos-bt -p i "$*"; echo "gbos-bt: $*" > /dev/kmsg; echo "$*" >> $OUT; }
 uart() { grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(tx|rx|fe|pe|brk|oe|bo):[0-9]+' | tr '\n' ' '; }
 idle() { for f in /sys/devices/system/cpu/cpu*/cpuidle/state[1-9]/disable; do [ -e $f ] && echo $1 > $f; done; }
-hal() { pidof android.hardware.bluetooth-service.default >/dev/null && echo running || echo "not running"; }
+hal() { pgrep -f bluetooth-service >/dev/null && echo running || echo "not running"; }   # (its comm is cut to 15 chars)
 # (posted as the shell user: Android drops a root caller's `cmd notification post` without a word; QEMU, boot 11)
 finish() { setprop vendor.gbos.bt "$1"; setprop vendor.gbos.bt.done 1
   su 2000 cmd notification post -S bigtext -t "Bluetooth (gbos-duet)" gbos-bt "$2" >/dev/null 2>&1 || log "(notification failed)"; }
@@ -393,6 +393,11 @@ if [ ! -d $DRV ] || [ -z "$dev" ] || [ ! -e $P ]; then
   log "no QCA Bluetooth UART here (driver: $([ -d $DRV ] && echo yes || echo no), device: ${dev:-none}, speed parameter: $([ -e $P ] && echo yes || echo no))"
   setprop vendor.gbos.bt "no QCA Bluetooth UART"; setprop vendor.gbos.bt.done 1; exit 0
 fi
+# Our kernel panics on an oops (PANIC_ON_OOPS, and reboots at once): if a re-probe ever oopsed, the Duet would restart
+# into ChromeOS at every boot. So a marker on /data exists only while an unbind and bind are under way; a boot that
+# finds it makes no re-probes (and leaves the marker: the next version of this script uses a new name).
+G=/data/vendor/gbos-bt-v1.reprobe; noreprobe=0
+if [ -e $G ]; then noreprobe=1; log "a previous boot ended during a re-probe ($(cat $G 2>/dev/null)): no re-probes on this stick"; fi
 try=0
 for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
   try=$((try + 1)); speed=${s%:*}; what="$speed baud"
@@ -401,11 +406,14 @@ for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
   if [ $try = 1 ]; then
     echo "gbos-bt: try 1 starts ($what: the boot's own power-on)" > /dev/kmsg
   else
+    [ $noreprobe = 1 ] && { try=$((try - 1)); break; }
+    echo "try $try ($what), at $(cut -d' ' -f1 /proc/uptime) s" > $G; sync
     echo $dev > $DRV/unbind 2>/dev/null; sleep 2
     case $s in *:idle-off) idle 1;; *) idle 0;; esac
     echo $speed > $P
     echo "gbos-bt: try $try starts ($what)" > /dev/kmsg
-    if ! echo $dev > $DRV/bind 2>/dev/null; then log "try $try ($what): bind failed"; continue; fi
+    if ! echo $dev > $DRV/bind 2>/dev/null; then rm -f $G; sync; log "try $try ($what): bind failed"; continue; fi
+    sleep 10; rm -f $G; sync
   fi
   t=0; res=""
   while [ $t -lt 90 ]; do
@@ -423,6 +431,8 @@ for s in 3000000 3000000 3000000:idle-off 2000000 1000000 115200; do
   log "try $try ($what): ${res:-nothing} after ${t} s. UART before [$u0] after [$u1]; Bluetooth HAL $(hal)"
 done
 idle 0
+[ $noreprobe = 1 ] && { log "re-probes off (see above): only the boot's own power-on was tried"
+  finish "failed; re-probes off" "Bluetooth didn't come up, and its retries are off on this stick (a previous boot stopped during one). Please send the logs."; exit 0; }
 log "all $try tries failed; UART interrupts: $(grep -E 'ttyS1|11003000' /proc/interrupts | tr -s ' ')"
 finish "all $try tries failed" "Bluetooth didn't come up after $try tries at four speeds. Please send the logs."
 EOF
