@@ -1709,3 +1709,9 @@ fb idle-state path).
   in `artJniMethodEnd` for the runtime), and no thread was in a power HAL call. The HAL's `setMode` is oneway; only
   the first `isModeSupported` per mode is synchronous. So CPU starvation is likelier than the HAL. The check: a
   single-guest boot with the stand-ins.
+- **The single-guest check** (boot 14's image with the stand-ins, alone on the host): boot completed at 25.8
+  minutes as usual, no crashes, no watchdog, system_server started once, the HAL running with no restarts and no
+  failed writes. So the two-guest restart was starvation. The hints move the limits (read from the stand-ins and the
+  HAL's node table): idle 793/793 MHz, GPU 300 MHz; a swipe: little 1716, big 1989, GPU 800; a cold app launch: all
+  three at full speed for its duration (requests expire after 5 s). During boot the framework also sent
+  EXPENSIVE_RENDERING 27 times (GPU floor 800 MHz while it lasts).

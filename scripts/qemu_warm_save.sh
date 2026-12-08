@@ -9,7 +9,8 @@
 # (Dec 7: vendor read back as a mix of two builds, "corrupted xattr block"). So anything the overlay holds before
 # the end of super is dropped. `qemu_warm_save.sh --strip` does only that, to the saved file.
 set -euo pipefail
-O=~/gbos-duet/build/out; OV=$O/usb-test.qcow2; IMG=$O/gbos-duet-usb.img; WB=$O/warm/usb-warm.qcow2
+O=~/gbos-duet/build/out; OV=${OVERLAY:-$O/usb-test.qcow2}; IMG=$O/gbos-duet-usb.img; WB=$O/warm/usb-warm.qcow2
+C=${QRUN:-$O}   # where qemu_stop.sh left clean-stop (QRUN: a second guest, run_qemu.sh)
 
 # strip <qcow2 over $IMG>: rewrite it with only its own clusters from the end of super on
 strip() {
@@ -45,7 +46,7 @@ if [ "${1:-}" = --strip ]; then
 fi
 
 pgrep -x qemu-system-aar >/dev/null && { echo "QEMU is still running: scripts/qemu_stop.sh first" >&2; exit 1; }
-[ -e $O/clean-stop ] || { echo "no clean shutdown recorded (build/out/clean-stop from qemu_stop.sh): not saving" >&2; exit 1; }
+[ -e $C/clean-stop ] || { echo "no clean shutdown recorded ($C/clean-stop from qemu_stop.sh): not saving" >&2; exit 1; }
 [ -s $OV ] && [ -s $O/usb/state.txt ] || { echo "no overlay or no build/out/usb/state.txt" >&2; exit 1; }
 qemu-img check -q $OV
 mkdir -p $O/warm; rm -f $WB.tmp
