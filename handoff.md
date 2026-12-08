@@ -439,13 +439,14 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      status bar is 42 px wide in panel orientation, AddFB2 refused it, and drm_hwcomposer's contiguous client range
      then sent the launcher to the GPU too (their measurement: 91% of the pixel work while scrolling the home
      screen). Our kernel has their sbs-battery fix (patches/0003) but not this one.
-     Dec 8, for boot 15 (not built yet: boot 14 goes first): the patch is `kernel/patches/0006` (applies to our
-     6.12.97 unchanged); vendor.sh step 6 sets `vendor.hwc.backend_override=generic` and
-     `vendor.hwc.drm.scale_with_gpu=true` (our Cuttlefish drm_hwcomposer has both: checked its strings). Next: a
-     QEMU boot with the generic backend (virtio-gpu has only primary and cursor planes, so it checks the backend
-     runs, not the gain), an info.txt block with SurfaceFlinger's per-layer composition (DEVICE = on a plane,
-     CLIENT = GPU) and drm_hwcomposer's frame counters, then the kernel build. Once the tree has moved on, an
-     installer for a validated boot 14 needs the tree back at `b6456b6` first (its guard and KERN-A come from it).
+     Dec 8: **boot 15's image** = boot 14 + overlay planes: `kernel/patches/0006` (applies to our 6.12.97
+     unchanged), vendor.sh step 6 `vendor.hwc.backend_override=generic` + `vendor.hwc.drm.scale_with_gpu=true`
+     (our Cuttlefish drm_hwcomposer has both), and info.txt's compositor lines (per-layer composition, the GPU's
+     share of the pixel work, refused framebuffers). QEMU: works (notes/FINDINGS.md, "Overlay planes"); the gain
+     needs the Duet. `build/out/archive/gbos-duet-usb-20261208-boot15.img.zst`, sha256 `67e9f59d…99cbdcfa`, sources
+     at `7bdfffd` plus the docs; briefing `build/out/briefing-boot15.md` (fill in COMMIT; send after boot 14's
+     logs). Once the tree has moved on, an installer for a validated boot 14 needs the tree back at `b6456b6`
+     first (its guard and KERN-A come from it); for boot 15, at this commit.
   4. Hardware video decoding (COMPAT #35): a large job.
   A real thermal HAL and SVS save heat and power, not time: after those.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no

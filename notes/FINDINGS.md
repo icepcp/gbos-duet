@@ -1753,3 +1753,26 @@ fb idle-state path).
   (`fwk_stats_service`, its atom reporting). Enforcing needs the thermal pair (a binder_call both ways: the thermal
   HAL calls back) and either the stats pair or a dontaudit.
 
+
+## Overlay planes: drm_hwcomposer's generic backend (Dec 8, boot 15 image)
+
+- **What changes:** `vendor.hwc.backend_override=generic` (was `client`) and `vendor.hwc.drm.scale_with_gpu=true`
+  (vendor.sh step 6), plus `kernel/patches/0006` (the kukui port's MT8183 1×1 minimum framebuffer: the status bar is
+  42 px wide in panel orientation, and with the 64×64 default AddFB2 refused it, "drmhwc: could not create drm fb
+  -22" in our boot logs). Our Cuttlefish drm_hwcomposer has the generic backend and both properties (its strings).
+  MT8183's main display path has OVL0 (4 layers) and OVL_2L0 (2): up to six planes the display controller blends
+  while scanning out, instead of the Mali drawing every pixel of every frame.
+- **QEMU (cold boot, alone):** boot completed at 1615 s (boot 14: 1616 s); no crashes, system_server once, the
+  composer never restarted. A single full-screen layer (the setup wizard) went to the plane directly (DEVICE; GPU
+  pixel work 0 of 27.6 M units). Settings' two panes: both CLIENT, since virtio-gpu has one primary plane (plus a
+  cursor plane); drm_hwcomposer's counters: 532 frames, 7 failed *test* commits (a plane assignment the kernel
+  refused; those frames went to the GPU instead), 0 failed commits, 6 flattened (idle) frames. The screenshots are
+  right. QEMU can't show the gain: that needs the Duet's six planes.
+- **The evidence on the Duet:** info.txt's compositor lines (5 minutes after boot and in the late block): the
+  layers' composition at that moment, drm_hwcomposer's counters since boot ("Pixel operations [TOTAL / GPU]" is the
+  GPU's share; the kukui port measured 91% before its fix) and refused framebuffers (should be 0 with patch 0006).
+- **What can go wrong:** the generic backend checks each plane's properties (formats, rotation, blending, alpha)
+  and sends a layer the plane can't show to the GPU, so a missing feature costs speed, not the picture. Rotated
+  layers (MT8183's OVL does 0° and 180° only) and scaled ones go to the GPU. A plane that accepts a layer but shows
+  it wrong would be a kernel or driver bug: the briefing asks for flicker, stale bars, wrong colours, see-through
+  windows. The way back is boot 14's image (an update keeps the data).
