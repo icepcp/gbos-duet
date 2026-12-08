@@ -34,7 +34,16 @@ EOF
 
 # 2. Single GPT disk: data/metadata by partition name (initrd fstab gets the same edit in build_qemu_disk.sh).
 sedl -e 's#^/dev/block/vdc #/dev/block/by-name/userdata #' \
-  -e 's#^/dev/block/platform/a003c00.virtio_mmio/by-name/metadata#/dev/block/by-name/metadata#' $SV/etc/fstab.ranchu
+  -e 's#^/dev/block/platform/a003c00.virtio_mmio/by-name/metadata#/dev/block/by-name/metadata#' \
+  -e '/^\/dev\/block\/by-name\/userdata[[:space:]]/s#[[:space:]]wait,check,#&formattable,#' $SV/etc/fstab.ranchu
+# /data is formattable: a userdata whose first 4 KiB are zeros (libcutils partition_wiped) is formatted on first
+# boot, at the partition's full size, inside metadata encryption. The eMMC installer relies on it (its userdata is
+# zeros, as the eMMC's size isn't known at build time). Without it, a zeroed userdata goes down fs_mgr's "mount the
+# existing encrypted /data" path and init reboots forever; and the installer's first try, a small ext4, was
+# encrypted in place at its own 8 MiB (fs_mgr keeps a mountable filesystem's size). The live stick is unaffected: its
+# userdata carries a full-size ext4 (build_usb.sh), which is mountable, so never "wiped".
+[ "$(sudo grep -c '^/dev/block/by-name/userdata .*wait,check,formattable,' $SV/etc/fstab.ranchu)" = 1 ] ||
+  { echo "fstab.ranchu: /data isn't formattable" >&2; exit 1; }
 
 # 3. Ranchu HALs that abort in a loop without the emulator host -> remove service + VINTF declaration:
 #    the fingerprint HAL ("Could not open the sensor service: 'fingerprintlisten'"). The sensors multihal stays, with
@@ -694,6 +703,12 @@ dmesg -w > $D/kernel.txt 2>&1 &
 ( i=0; while ! getprop vendor.gbos.dexopt | grep -q -E '^(done|skipped)' && [ $i -lt 720 ]; do sleep 5; i=$((i + 1)); done
   { echo; echo "App compilation (gbos-dexopt, at $(up) s): [$(getprop vendor.gbos.dexopt)]"
     echo "Compiler filters now: $(dumpsys package dexopt 2>/dev/null | grep -o -E 'status=[a-z-]+' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+    # the power HAL (COMPAT #13; vendor.sh step 9b): running, its restarts, the speeds it set, the hints it got
+    echo; echo "Power HAL (libperfmgr): [$(getprop init.svc.vendor.power-hal-aidl)], exits so far: $(dmesg | grep -c "Service 'vendor.power-hal-aidl'.*exited"); power.stats: [$(getprop init.svc.vendor.power.stats-default)]"
+    echo "CPU speed floors now: policy0 $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null), policy4 $(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq 2>/dev/null)"
+    for d in /sys/class/devfreq/*; do [ -e $d ] || continue
+      echo "devfreq $(basename $d): $(cat $d/governor) min $(cat $d/min_freq) max $(cat $d/max_freq) now $(cat $d/cur_freq); speeds: $(cat $d/available_frequencies)"; done
+    dumpsys android.hardware.power.IPower/default 2>&1 | head -60 | sed 's/^/  /'
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
@@ -774,6 +789,75 @@ for f in egl/libEGL_mesa.so egl/libGLESv1_CM_mesa.so egl/libGLESv2_mesa.so libga
   sudo install -m 644 -o root -g root $KV/$f $SV/lib64/$f
   sudo setfattr -n security.selinux -v u:object_r:same_process_hal_file:s0 $SV/lib64/$f
 done
+# 9b. Power HAL (COMPAT #13; speed, Dec 8): the kukui LineageOS port's libperfmgr power HAL (their v7 vendor, as
+#    step 9; Apache-2.0) in place of the emulator's example, which ignores every hint. libperfmgr writes the sysfs
+#    nodes powerhint.json (below) names when Android sends a hint: a touch raises the CPU and GPU floors, an app
+#    launch runs everything at full speed, Battery Saver caps the big cores and the GPU. The values are ours, higher
+#    than kukui's (the user prefers speed to a cool Duet, Dec 8); with no hint, the floors stay at the lowest speed,
+#    so idle battery use doesn't change. The kernel's thermal trips still apply. Paths: the Duet's (boot 12's logs:
+#    cpufreq policy0 = CPUs 0-3, policy4 = CPUs 4-7, 793-1989 MHz; the Mali's devfreq is 13040000.gpu, 16 speeds,
+#    300-800 MHz). Hints start once boot completes (perfmgr-lineage.rc sets vendor.powerhal.init).
+#    Checked on the host (Dec 8): the service and the six libraries our vendor lacks are ARMv8.0-clean
+#    (isa_realhits, unguarded: 0), and every symbol resolves against our vendor, the LLNDK and bionic (symcheck.py).
+#    Only one IPower/default may be declared, so the example APEX goes; it also held the power.stats HAL (energy
+#    data for the battery page), whose service and library move to /vendor unchanged (an APEX can't be edited
+#    without re-signing it).
+K=/mnt/kukui/vendor
+for l in android.hardware.power-V6-ndk.so android.hardware.thermal@2.0.so android.hardware.thermal@1.0.so libperfmgr.so \
+         pixel-power-ext-V1-ndk.so android.frameworks.stats-V2-ndk.so; do
+  [ ! -e $SV/lib64/$l ] || { echo "power HAL: $l is in our vendor already: check it's the same ABI" >&2; exit 1; }
+  sudo install -m 644 -o root -g root $K/lib64/$l $SV/lib64/$l; done
+sudo install -m 755 -o root -g 2000 $K/bin/hw/android.hardware.power-service.lineage-libperfmgr $SV/bin/hw/
+sudo install -m 644 -o root -g root $K/etc/init/android.hardware.power-service.lineage-libperfmgr.rc \
+  $K/etc/init/perfmgr-lineage.rc $SV/etc/init/
+sudo install -m 644 -o root -g root $K/etc/vintf/manifest/android.hardware.power-service.lineage.xml $SV/etc/vintf/manifest/
+t=$(mktemp -d); sudo unzip -p $SV/apex/com.android.hardware.power.apex apex_payload.img > $t/p.img
+for f in bin/hw/android.hardware.power.stats-service.example lib64/android.hardware.power.stats-V2-ndk.so \
+         etc/vintf/android.hardware.power.stats.xml; do debugfs -R "dump /$f $t/$(basename $f)" $t/p.img 2>/dev/null
+  [ -s $t/$(basename $f) ] || { echo "power.stats: no /$f in the example APEX" >&2; exit 1; }; done
+sudo install -m 755 -o root -g 2000 $t/android.hardware.power.stats-service.example $SV/bin/hw/
+sudo install -m 644 -o root -g root $t/android.hardware.power.stats-V2-ndk.so $SV/lib64/
+sudo install -m 644 -o root -g root $t/android.hardware.power.stats.xml $SV/etc/vintf/manifest/
+rm -rf $t; sudo rm $SV/apex/com.android.hardware.power.apex
+sudo tee $SV/etc/init/android.hardware.power.stats-service.example.rc >/dev/null <<'EOF'
+# gbos-duet: the example power.stats HAL, moved out of the emulator's power APEX (scripts/vendor.sh, step 9b)
+service vendor.power.stats-default /vendor/bin/hw/android.hardware.power.stats-service.example
+    class hal
+    user system
+    group system
+EOF
+# Values: highest priority first (libperfmgr applies the first-listed value any active hint asks for).
+sudo tee $SV/etc/powerhint.json >/dev/null <<'EOF'
+{
+  "Nodes": [
+    { "Name": "CPULittleClusterMinFreq", "Paths": ["/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq"],
+      "Values": ["1989000", "1716000", "793000"], "DefaultIndex": 2, "ResetOnInit": true },
+    { "Name": "CPUBigClusterMinFreq", "Paths": ["/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq"],
+      "Values": ["1989000", "793000"], "DefaultIndex": 1, "ResetOnInit": true },
+    { "Name": "CPUBigClusterMaxFreq", "Paths": ["/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq"],
+      "Values": ["1989000", "1508000"], "DefaultIndex": 0, "ResetOnInit": true },
+    { "Name": "GPUMinFreq", "Paths": ["/sys/class/devfreq/13040000.gpu/min_freq"],
+      "Values": ["800000000", "300000000"], "DefaultIndex": 1, "ResetOnInit": true },
+    { "Name": "GPUMaxFreq", "Paths": ["/sys/class/devfreq/13040000.gpu/max_freq"],
+      "Values": ["800000000", "500000000"], "DefaultIndex": 0, "ResetOnInit": true }
+  ],
+  "Actions": [
+    { "PowerHint": "INTERACTION", "Node": "CPULittleClusterMinFreq", "Duration": 0, "Value": "1716000" },
+    { "PowerHint": "INTERACTION", "Node": "CPUBigClusterMinFreq", "Duration": 0, "Value": "1989000" },
+    { "PowerHint": "INTERACTION", "Node": "GPUMinFreq", "Duration": 0, "Value": "800000000" },
+
+    { "PowerHint": "LAUNCH", "Node": "CPULittleClusterMinFreq", "Duration": 5000, "Value": "1989000" },
+    { "PowerHint": "LAUNCH", "Node": "CPUBigClusterMinFreq", "Duration": 5000, "Value": "1989000" },
+    { "PowerHint": "LAUNCH", "Node": "GPUMinFreq", "Duration": 5000, "Value": "800000000" },
+
+    { "PowerHint": "EXPENSIVE_RENDERING", "Node": "GPUMinFreq", "Duration": 0, "Value": "800000000" },
+
+    { "PowerHint": "LOW_POWER", "Node": "CPUBigClusterMaxFreq", "Duration": 0, "Value": "1508000" },
+    { "PowerHint": "LOW_POWER", "Node": "GPUMaxFreq", "Duration": 0, "Value": "500000000" }
+  ]
+}
+EOF
+python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" $SV/etc/powerhint.json || { echo "powerhint.json doesn't parse" >&2; exit 1; }
 # 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
 #    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the
 #    labels set by hand above. rebuild.sh checks all four partitions' labels before packing.

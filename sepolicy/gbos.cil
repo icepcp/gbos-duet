@@ -220,3 +220,26 @@
 (typeattributeset proc_type (proc_gbos_printk))
 (genfscon proc "/sys/kernel/printk" (u object_r proc_gbos_printk ((s0) (s0))))
 (allow vendor_init_202604 proc_gbos_printk (file (write getattr open)))
+
+; --- the power HAL (COMPAT #13; scripts/vendor.sh, step 9b): the kukui port's libperfmgr --------------------------
+; It writes the CPU speed limits (cpufreq) and the Mali's devfreq limits (13040000.gpu, sysfs_gpu above) when a hint
+; comes, and keeps its state in vendor.powerhal.* (init sets vendor.powerhal.init once boot completes; the HAL waits
+; for it). The emulator's example HAL needed none of this: it did nothing.
+(type vendor_gbos_powerhal_prop)
+(roletype object_r vendor_gbos_powerhal_prop)
+(typeattributeset property_type (vendor_gbos_powerhal_prop))
+(typeattributeset vendor_property_type (vendor_gbos_powerhal_prop))
+(typeattributeset vendor_internal_property_type (vendor_gbos_powerhal_prop))
+(allow hal_power_default vendor_gbos_powerhal_prop (file (read getattr map open)))
+(allow hal_power_default vendor_gbos_powerhal_prop (property_service (set)))
+(allow hal_power_default property_socket (sock_file (write)))
+(allow hal_power_default init (unix_stream_socket (connectto)))
+(allow vendor_init vendor_gbos_powerhal_prop (property_service (set)))
+(allow vendor_init vendor_gbos_powerhal_prop (file (read getattr map open)))
+(allow hal_power_default sysfs_devices_system_cpu (dir (search read open getattr)))
+(allow hal_power_default sysfs_devices_system_cpu (file (read write open getattr)))
+(allow hal_power_default sysfs_gpu (dir (search read open getattr)))
+(allow hal_power_default sysfs_gpu (file (read write open getattr)))
+(allow hal_power_default sysfs (dir (search read open getattr)))
+(allow hal_power_default sysfs (lnk_file (read getattr)))
+(allow hal_power_default vendor_configs_file (file (read getattr map open)))

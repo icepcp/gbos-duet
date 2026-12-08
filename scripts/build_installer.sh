@@ -10,8 +10,9 @@
 #     3 PAYLOAD-PERM    the same with SELinux permissive (kern-a-permissive.bin; or KERN-A itself if that's permissive)
 #     4 PAYLOAD-VBMETA  5 PAYLOAD-SUPER  (from the live image)
 #     6 PAYLOAD-META    metadata: a fresh 16 MiB ext4 with the eMMC's own UUID
-#     7 PAYLOAD-DATA    the start of userdata: an ext4 superblock, so Android formats it on first boot (all zeros
-#                       makes fs_mgr try to mount it and reboot forever: build_usb.sh)
+#     7 PAYLOAD-DATA    the start of userdata: 8 MiB of zeros, so Android formats userdata at its full size on first
+#                       boot (the vendor fstab marks /data formattable: vendor.sh). Not an ext4: fs_mgr encrypts a
+#                       mountable filesystem in place at its own size (the first QEMU test got an 8 MiB /data).
 #     8 PAYLOAD-LOGS    gbos_logs: a 2 GiB ext4 "GBOS-LOGS" with the eMMC's UUID
 #     9 GBOS-INSTALL    exFAT (volume label "GBOS-DUET": exFAT allows 11 characters), Microsoft basic data, so Windows opens it: README.txt, payload.txt (each payload's
 #                       label, bytes and sha256: the installer checks them before writing, as Rufus doesn't read back),
@@ -24,7 +25,7 @@ CGPT=$B/host/vboot/build/cgpt/cgpt; RESERVED=2E0A753D-9E48-43B0-8337-B15192CB1B5
 FIXED_TIME=1767225600; export SOURCE_DATE_EPOCH=$FIXED_TIME
 # The installer stick's IDs, and the filesystem UUIDs the eMMC's metadata and logs get (the live stick has its own)
 U_DISK=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b5c01; U_PART=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b5c1   # partition N: ${U_PART}N
-E_META=8a6b0c2e-1d4f-4c8a-9e21-6b7d3f0a5d11; E_DATA=3f9e2d71-5b8c-4a06-b3d4-0c1e7f9a2c55
+E_META=8a6b0c2e-1d4f-4c8a-9e21-6b7d3f0a5d11
 E_LOGS=5c2e8f14-7a3b-4d69-8e05-2b9c6d1f4b73
 
 initramfs() {
@@ -46,6 +47,11 @@ initramfs() {
 image() {
   [ -s $W/initramfs.cpio ] || initramfs
   [ -s $LIVE ] || { echo "missing $LIVE (build_usb.sh)" >&2; exit 1; }
+  # the live image's vendor must have /data formattable (PAYLOAD-DATA is zeros): build_usb.sh's state.txt hashes the
+  # fstab lines it was built with; they must be the staged ones, and those must say formattable
+  local fs; fs=$(sudo grep -hE '[[:space:]]/(data|metadata)[[:space:]]' $B/stage/vendor/etc/fstab.* $B/rd/first_stage_ramdisk/fstab.* | sha256sum | cut -c1-64)
+  sudo grep -q '^/dev/block/by-name/userdata .*formattable' $B/stage/vendor/etc/fstab.ranchu && grep -qx "fstab $fs" $O/usb/state.txt ||
+    { echo "$LIVE wasn't built with a formattable /data: vendor.sh, rebuild.sh, build_usb.sh" >&2; exit 1; }
   local DTB=$K/arch/arm64/boot/dts/mediatek P=$W/payload; rm -rf $P; mkdir -p $P
   # 1. the installer's kernel partition: as build_usb.sh's, with this initramfs and its own command line
   lz4 -q -12 -f $K/arch/arm64/boot/Image $W/Image.lz4; cp $W/initramfs.cpio $W/initrd.cpio
@@ -66,8 +72,7 @@ image() {
   dd if=$LIVE of=$P/PAYLOAD-VBMETA bs=512 skip=$(st 2) count=$(ns 2) status=none
   dd if=$LIVE of=$P/PAYLOAD-SUPER bs=1M skip=$(( $(st 3) / 2048 )) count=$(( $(ns 3) / 2048 )) conv=sparse status=none
   E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L metadata -U $E_META -E hash_seed=$E_META $P/PAYLOAD-META 16M
-  E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -O encrypt,verity,quota -L userdata -b 4096 -U $E_DATA \
-    -E hash_seed=$E_DATA,nodiscard $P/PAYLOAD-DATA 8M
+  head -c 8M /dev/zero > $P/PAYLOAD-DATA
   truncate -s 2G $P/PAYLOAD-LOGS
   E2FSPROGS_FAKE_TIME=$FIXED_TIME mkfs.ext4 -q -F -L GBOS-LOGS -U $E_LOGS -b 4096 -m 0 \
     -E hash_seed=$E_LOGS,root_owner=1000:1000,nodiscard $P/PAYLOAD-LOGS

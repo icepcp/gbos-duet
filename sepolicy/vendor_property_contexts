@@ -11,3 +11,6 @@ vendor.desktop.ehide-lite.            u:object_r:vendor_desktop_ehide_lite_prop:
 vendor.desktop.thermal_profiles.      u:object_r:vendor_desktop_thermal_profiles_prop:s0 prefix
 vendor.desktop.profile_detection.     u:object_r:vendor_profile_detection_prop:s0 prefix
 persist.vendor.desktop.repairmode.    u:object_r:vendor_desktop_repair_mode_prop:s0 prefix
+# The libperfmgr power HAL's state and switches (scripts/vendor.sh, step 9b; type in sepolicy/gbos.cil)
+vendor.powerhal.            u:object_r:vendor_gbos_powerhal_prop:s0 prefix
+persist.vendor.powerhal.    u:object_r:vendor_gbos_powerhal_prop:s0 prefix
