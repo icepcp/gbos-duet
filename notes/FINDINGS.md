@@ -1612,3 +1612,54 @@ network printing should work already: untested.
 hashes included: same crate versions and toolchain), so they would link. But three of the 22 use LSE atomics without
 the outline-atomics guard (`isa_realhits.sh`): `libqpdf.so` 4499, `libcupsfilters.so` 459, `libusb.so` 15. The Duet's
 cores are ARMv8.0: SIGILL. So copying it needs those three built for ARMv8.0 first.
+
+## Boot 13 checked under QEMU; the desktop service apps; speed (Dec 8)
+
+**Boot 13's image, a cold permissive boot** (25 min to `boot_completed`; the first try was stopped by a host
+reboot):
+- No Cell Broadcast or repair-mode packages. 0 Java and 0 native crashes, system_server started once, the network
+  stack running, nothing logged about Cell Broadcast.
+- `vendor.gbos.bt.qos`: "CPU 0 wake-up limit [100] us; irq none on CPUs [not yet requested]" (QEMU has no QCA UART,
+  so no IRQ to pin); CPU 0's `pm_qos_resume_latency_us` reads 100. `bluetooth.hci.msft_vendor_opcode` is 0.
+- info.txt: the thermal lines are empty under QEMU (no zones), as the glob guards intend. The idle-count lines read
+  "cpu0 ; cpu1 ;": QEMU's CPUs have no cpuidle states. thermal.txt has the new UART column.
+- Settings and its battery page (`PowerUsageSummaryActivity`) open for user 10. Saved as the warm snapshot.
+
+**Tips, Task Manager and the battery page (COMPAT #29).** The user (Dec 8): all three crash on the Duet.
+- Task Manager crashes at launch under QEMU too: "Failed to bind to
+  vendor.google.desktop.serviceability.VendorServiceabilityService", as in boot 8. Tips launched without crashing;
+  boot 8's Tips crash came later, in its perk-redemption code, through the same service.
+- That service is Google's, not Dell's: mica's vendor priv-app `vendor.google.desktop.serviceability`. Java only
+  (261 KB), sharedUserId `android.uid.system`, platform-signed, no permissions requested. It answers questions
+  about the hardware from /sys and /proc (CPU, block devices, battery, thermal, wireless), and asks mica's
+  `dev_config` for the sound card's name (handled if missing). It defines `BIND_SERVICEABILITY_SERVICE`
+  (`system|signature`), so the privileged Tips and the platform-signed Task Manager may bind it. On mica it runs
+  in its own SELinux domain (`serviceability`, vendor_seapp_contexts); here it'll be `system_app`.
+- Fix: `vendor.sh` 5b copies it, re-signed with our platform key (or its system uid wouldn't match the framework).
+- The battery page didn't crash under QEMU, and Settings logged nothing pointing at one. The Duet's crash needs
+  its logs: likely something only real hardware reports (the battery, the charger, the EC).
+
+**Speed: what the logs say (COMPAT #34, #35).** The user asked whether Googlebook could beat ChromeOS on the Duet,
+and about overlay planes, power and thermal HALs, and SVS.
+- **Apps aren't compiled.** The 193 built-in packages were never compiled ahead of time in any logged Duet boot
+  (boots 8, 10, 11, 12): every boot-time dexopt (reason first-boot or boot-after-ota) used `verify`, so they run on
+  the interpreter and JIT. Real Googlebooks ship them precompiled; mica's precompiled code is cortex-a55 (LSE), so
+  graft dropped it. Background dexopt (idle and charging) never ran in a logged session, and every update discards
+  compiled code anyway. Play installs are compiled at install (boot 8: the Play Store's update and ChatGPT,
+  `speed-profile`). The framework is compiled on the device by odrefresh ("artifacts are VALID").
+- **Video decodes on the CPU.** The codec list is the emulator's (`c2.android.*` software decoders; `c2.goldfish.*`
+  need the emulator's host). The kernel's MediaTek decoder driver is off. ChromeOS decodes in hardware.
+- **The thermal HAL** is AOSP's example: a fixed 30.1 °C skin and 30.2 °C battery. Android's own thermal throttling
+  never triggers, which suits a user who prefers speed to a cool device (Dec 8). A real thermal HAL would add
+  throttling, not speed. The kernel's trips (68 °C passive) still apply: boot 12 never reached them in 6 minutes.
+- **The power HAL** is AOSP's example too: touch and app-launch hints do nothing. A real one raises CPU floors for
+  them, a speed gain.
+- **Composition:** drm_hwcomposer's `client` backend: the GPU composes every frame. Overlay planes would take
+  video and static layers off the Mali.
+- **SVS** lowers voltage at the same frequency: less heat and power, no speed gain while nothing throttles.
+
+**Boot 13b's image, warm QEMU boot** (6.5 min): mica's serviceability app installed from `/vendor/priv-app`
+(re-signed); Task Manager opened for user 10 and kept running, 0 crashes (it crashed at launch under boot 13's image).
+`gbos-dexopt` logged "skipped: not a Duet" (the device tree is QEMU's). ART Service's `dumpsys package dexopt` prints
+`[status=<filter>]` per package; on this uncompiled guest: 78 `verify`, 5 `unknown`. The image also carries the
+kernel with sdhci-pci and Terminus 16x32, and Android's console pinned to 8x16.

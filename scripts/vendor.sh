@@ -270,6 +270,19 @@ service gbos-bt /vendor/bin/gbos-bt.sh
     disabled
     seclabel u:r:su:s0
 
+# Apps compiled ahead of time (COMPAT #34): the built-in apps are never compiled on this system (mica's precompiled
+# code is ARMv8.2, so it was dropped; background dexopt needs idle + charging and each update discards its work).
+# gbos-dexopt.sh (below) runs Android's background dexopt once, a few minutes after boot, on the Duet only.
+on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
+    start gbos-dexopt
+
+service gbos-dexopt /vendor/bin/gbos-dexopt.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:su:s0
+
 service gbos-audio /vendor/bin/gbos-audio.sh
     user root
     group root audio
@@ -473,6 +486,23 @@ f=$SV/etc/init/bluetooth-service-default.rc
 sudo sed -i '/^    class hal$/a\    disabled' $f
 [ "$(sudo grep -c '^    disabled$' $f)" = 1 ] && ! sudo grep -q '^    interface ' $f || { echo "$f: unexpected contents" >&2; exit 1; }
 for f in gbos-btaddr gbos-bt.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
+# gbos-dexopt.sh (COMPAT #34): `cmd package bg-dexopt-job` runs ART's background job now (speed-profile: what each
+# app's profile marks hot; apps without one stay verified). Only on real hardware: under QEMU's TCG it would run for
+# hours (QEMU boots with the Duet's command line too, so the target property can't tell them apart). It waits 3
+# minutes so the desktop settles first. The user prefers speed to a cool Duet (Dec 8). Results: vendor.gbos.dexopt,
+# logcat (tag gbos-dexopt; ArtService logs each package), and info.txt's late block.
+sudo tee $SV/bin/gbos-dexopt.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: compile the built-in apps once after boot (scripts/vendor.sh; COMPAT #34)
+log() { /system/bin/log -t gbos-dexopt -p i "$*"; setprop vendor.gbos.dexopt "$*"; }
+if ! tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q 'google,krane'; then log "skipped: not a Duet"; exit 0; fi
+sleep 180
+t0=$(cut -d. -f1 /proc/uptime); log "running since ${t0} s"
+r=$(cmd package bg-dexopt-job 2>&1 | tr '\n' ' ' | cut -c1-200)
+log "done in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: ${r:-no output}"
+EOF
+sudo chmod 755 $SV/bin/gbos-dexopt.sh
+sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-dexopt.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
 # 7b. Sensors (COMPAT #8: auto-rotate, auto-brightness). The emulator's AIDL multihal stays; it loads the sub-HALs
@@ -659,6 +689,11 @@ dmesg -w > $D/kernel.txt 2>&1 &
     cat /dev/gbos-bt.txt 2>/dev/null || echo "(no /dev/gbos-bt.txt)"
     echo "Bluetooth UART now: [$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null)]; its interrupts per CPU: [$(grep -E 'ttyS1|11003000' /proc/interrupts | tr -s ' ')]"
     echo "CPU idle states entered so far: $(idlecount)"
+  } >> $D/info.txt ) &
+# gbos-dexopt's result (COMPAT #34): once it's done, or after 60 minutes
+( i=0; while ! getprop vendor.gbos.dexopt | grep -q -E '^(done|skipped)' && [ $i -lt 720 ]; do sleep 5; i=$((i + 1)); done
+  { echo; echo "App compilation (gbos-dexopt, at $(up) s): [$(getprop vendor.gbos.dexopt)]"
+    echo "Compiler filters now: $(dumpsys package dexopt 2>/dev/null | grep -o -E 'status=[a-z-]+' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
