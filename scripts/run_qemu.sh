@@ -1,6 +1,7 @@
 #!/bin/bash
 # run_qemu.sh: boot out/disk.raw on TCG, Cortex-A72 (ARMv8.0, no LSE) like the Duet's A73/A53, 4GB RAM.
-# GUEST=usb boots the Duet live-USB image instead (see below).
+# GUEST=usb boots the Duet live-USB image instead (see below). GUEST=emmc boots what the eMMC installer wrote
+# (scripts/test_installer.sh install) the same way, from a QEMU sd-card standing in for the eMMC.
 # Serial: out/serial.sock (log: out/serial.log). Monitor: out/mon.sock. VNC: localhost:5901.
 B=~/gbos-duet/build; O=$B/out; E=~/gbos-duet/dl/emu/arm64-v8a
 # SELINUX=enforcing boots SELinux enforcing (both guests); the default, as on the Duet so far, is permissive.
@@ -15,10 +16,11 @@ androidboot.hardware.gralloc=minigbm androidboot.hardwareegl=angle androidboot.h
 androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 ${ADBTCP_ARG} ${EXTRA_CMDLINE:-}"
 INITRD=${INITRD:-$O/initrd.img}
 DRIVE="-drive if=none,id=d0,file=$O/disk.raw,format=raw,cache=unsafe -device virtio-blk-device,drive=d0"
-if [ "${GUEST:-}" = usb ]; then
+if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
   # The Duet live-USB image as the Duet would boot it: our kernel (kernel.sh), the Duet's command line
   # (kernel/cmdline-duet.txt, only the console moved to the PL011, %U filled in as depthcharge would, and ANGLE),
   # and the disk on SCSI like a USB stick, found by init through KERN-A's partition UUID.
+  [ "$GUEST" = emmc ] && IMG=${EMMC:-$O/installer/emmc.img}
   IMG=${IMG:-$O/gbos-duet-usb.img}; KERNEL=${KERNEL_USB:-$HOME/gbos-duet/kernel/out/arch/arm64/boot/Image}
   INITRD=$O/initrd-gbos.img; U=$(sgdisk -i 1 $IMG | awk '/unique GUID/{print tolower($4)}')
   # QEMU has no Mali: ANGLE on SwiftShader instead of the Duet's Mesa (EGL=mesa keeps Mesa, to check the Duet's
@@ -35,7 +37,9 @@ if [ "${GUEST:-}" = usb ]; then
   # build/out/usb/state.txt (build_usb.sh) matches the saved one: same layout, same metadata/gbos_logs filesystems,
   # same system, system_ext and product content. vendor, system_dlkm and the kernel may differ.
   OV=$O/usb-test.qcow2; WB=$O/warm/usb-warm.qcow2
-  if [ "${OVERLAY_KEEP:-0}" = 1 ] && [ -s $OV ]; then :
+  # GUEST=emmc writes to the installed image itself, as the Duet writes to its eMMC: the installer's Update and Copy
+  # logs tests run on what Android left there. On an SD host the disk is mmcblk0, as on the Duet.
+  if [ "$GUEST" = emmc ]; then :
   elif [ "${WARM:-0}" = 1 ] && [ -s $WB ] && cmp -s $O/warm/state.txt $O/usb/state.txt; then
     rm -f $OV; qemu-img create -q -f qcow2 -b $WB -F qcow2 $OV; echo "run_qemu: warm boot (saved first boot of $(cat $O/warm/saved-at.txt 2>/dev/null))" >&2
   else
@@ -44,6 +48,7 @@ if [ "${GUEST:-}" = usb ]; then
     rm -f $OV; qemu-img create -q -f qcow2 -b $IMG -F raw $OV
   fi
   DRIVE="-drive if=none,id=d0,file=$OV,format=qcow2,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
+  [ "$GUEST" = emmc ] && DRIVE="-device sdhci-pci -drive if=none,id=d0,file=$IMG,format=raw,cache=unsafe -device sd-card,drive=d0"
 fi
 rm -f $O/serial.sock $O/mon.sock $O/clean-stop
 exec qemu-system-aarch64 -M virt,gic-version=3 -accel tcg,thread=multi -cpu ${CPU:-cortex-a72} -smp ${SMP:-$(nproc)} -m ${MEM:-4096} \

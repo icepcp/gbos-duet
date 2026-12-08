@@ -64,7 +64,8 @@ put() { # put <label> <eMMC partition>: write, then read back from the eMMC itse
 
 layout() { # the eMMC's partition table (docs/emmc-install.md): fixed sizes, userdata takes the rest
   n=$(cat /sys/block/mmcblk0/size); s7=$(( (n - 34 - 4194304) / 2048 * 2048 ))
-  cgpt create $E && cgpt boot -p $E && cgpt edit -u $EMMC_DISK $E &&
+  # (to the log, not the screen: create warns that the old table, ChromeOS's or none, is invalid; boot prints a zero GUID)
+  cgpt create $E 2>>$LOG && cgpt boot -p $E >>$LOG 2>&1 && cgpt edit -u $EMMC_DISK $E &&
   cgpt add -i 1 -b 2048     -s 131072   -t kernel -l KERN-A    -u ${EP}1 $E &&
   cgpt add -i 2 -b 133120   -s 131072   -t kernel -l KERN-B    -u ${EP}2 $E &&
   cgpt add -i 3 -b 264192   -s 2048     -t $LINUX -l vbmeta    -u ${EP}3 $E &&
