@@ -1692,6 +1692,18 @@ a 32 GiB QEMU `sd-card` on `sdhci-pci` standing in for the eMMC (`mmcblk0`, as o
   (about 5 MB/s; at 58 minutes system_server still wasn't up, the console barely answered): `run_qemu.sh` gained
   `EMMC_BUS=scsi`, the same disk on virtio-scsi. From there the installed system booted to the desktop (55 minutes
   with another guest sharing the host; user 10, no crashes, `super` from the installed disk, 17 GiB `/data`).
+- **Update** (over the installed, booted disk; 46 minutes): userdata's first 4 KiB and the whole metadata partition
+  hash the same before and after; KERN-A back at priority 15, KERN-B at 0. Booted afterwards (6.5 minutes): a
+  file written to `/data` after the install was still there, no crashes, user 10.
+- **Permissive:** KERN-A 10, KERN-B 15 with one try. KERN-B is KERN-A's copy while the live image is permissive.
+- **Built in, as the installer needs** (no modules in its initramfs): eMMC host, xHCI, USB storage, keys, the
+  display path, fbcon, exFAT, ext4 (`kernel/out/.config`).
+- **The menu with real keys** (`test_installer.sh menu`, virtio keyboard through QEMU's monitor): all checks pass,
+  including the safety ones (a short press on Install cancels and nothing is written; a 2.5 s press starts it). The
+  first version of the test died silently: `grep -c` exits 1 when it counts 0, and `set -e` ended the script.
+- **First start after an install:** formatting `/data` took 10 s (mke2fs) and 13.6 s in all under QEMU (17.9 GiB,
+  virtio-scsi). The Duet's ~100 GiB takes longer, and there's no boot animation: the install briefing must ask for
+  15 minutes of patience.
 
 ## The libperfmgr power HAL under QEMU (Dec 8)
 
@@ -1711,19 +1723,24 @@ fb idle-state path).
   single-guest boot with the stand-ins.
 - **The single-guest check** (boot 14's image with the stand-ins, alone on the host): boot completed at 25.8
   minutes as usual, no crashes, no watchdog, system_server started once, the HAL running with no restarts and no
-  failed writes. So the two-guest restart was starvation. The hints move the limits (read from the stand-ins and the
+  failed writes. That changed two things at once (no second guest, and the stand-ins stopped the retry loop), so
+  the stress test below separates them. The hints move the limits (read from the stand-ins and the
   HAL's node table): idle 793/793 MHz, GPU 300 MHz; a swipe: little 1716, big 1989, GPU 800; a cold app launch: all
   three at full speed for its duration (requests expire after 5 s). During boot the framework also sent
   EXPENSIVE_RENDERING 27 times (GPU floor 800 MHz while it lasts).
-- **Update** (over the installed, booted disk; 46 minutes): userdata's first 4 KiB and the whole metadata partition
-  hash the same before and after; KERN-A back at priority 15, KERN-B at 0. Booted afterwards (6.5 minutes): a
-  file written to `/data` after the install was still there, no crashes, user 10.
-- **Permissive:** KERN-A 10, KERN-B 15 with one try. KERN-B is KERN-A's copy while the live image is permissive.
-- **Built in, as the installer needs** (no modules in its initramfs): eMMC host, xHCI, USB storage, keys, the
-  display path, fbcon, exFAT, ext4 (`kernel/out/.config`).
-- **The menu with real keys** (`test_installer.sh menu`, virtio keyboard through QEMU's monitor): all checks pass,
-  including the safety ones (a short press on Install cancels and nothing is written; a 2.5 s press starts it). The
-  first version of the test died silently: `grep -c` exits 1 when it counts 0, and `set -e` ended the script.
-- **First start after an install:** formatting `/data` took 10 s (mke2fs) and 13.6 s in all under QEMU (17.9 GiB,
-  virtio-scsi). The Duet's ~100 GiB takes longer, and there's no boot animation: the install briefing must ask for
-  15 minutes of patience.
+- **The retry loop, stressed** (boot 14's warm snapshot alone; a hammer of 12 cold launches of three apps, each
+  followed by a swipe, about 13 minutes per phase): A, stand-ins: no failed writes, no crashes. B, the real
+  `powerhint.json`, so every write fails as on a Duet with wrong paths: 1305 failed writes, no watchdog, but
+  SystemUI died and three apps got DeadSystemException, among many ANRs. C, stand-ins again: no failed writes, yet
+  25 ANRs, a SystemUI crash and three persistent-process deaths. B and C are alike: the ANRs come from the guest
+  being overloaded after an hour of this (load average about 50 on 4 vCPUs; SurfaceFlinger and system_server had
+  33 and 30 minutes of CPU), not from the loop. The loop itself is cheap: the HAL used 14 s of CPU in 17.7 minutes.
+  What it does cost is log space: five lines every 500 ms cut the main log buffer to its last 4 minutes. So on the
+  Duet a wrong path wouldn't hang the system but would flood the logs; the two-guest restart was most likely
+  overload too, though that can't be proven after the fact.
+- **The paths on the Duet:** boot 12's info.txt lists cpufreq `policy0` (CPUs 0–3) and `policy4` (CPUs 4–7), both
+  schedutil, 793–1989 MHz, and the cooling device `devfreq-13040000.gpu` (panfrost registers devfreq cooling under
+  the devfreq device's name, so `/sys/class/devfreq/13040000.gpu` exists). All five nodes the config writes exist.
+  The HAL runs as root (its rc), so ownership doesn't matter. For the enforcing pass: a denied write puts the loop
+  (and the log flood) back, so zero `hal_power_default` denials is part of that checklist, and the QEMU stand-ins
+  in `/dev` (labelled `device`) need a label then.

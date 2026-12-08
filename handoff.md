@@ -398,6 +398,8 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
     policy lacks: a vendor type `priv_app` may set, or nothing), wpa_supplicant's `user root` (AOSP's rc runs it as
     `wifi` with NET_ADMIN and NET_RAW), and the remaining kinds in FINDINGS' list.
   - Look at `lost` in the first `gbos-audit` line (boot 12: check it).
+  - Zero `hal_power_default` denials: libperfmgr retries a denied write every 500 ms forever, flooding the logs
+    (notes/FINDINGS.md, "The retry loop, stressed"). Under enforcing QEMU, label the stand-ins in `/dev/gbos-power`.
   - The permissive kpart (`kern-a-permissive.bin`) is the way back.
 - [x] Bluetooth HAL: started only once gbos-bt.sh has a working controller (boot 12 image), so it can't spin a core
   or block binder calls when there's none. Our scripts and the two mica HALs still run as `su`:
@@ -426,8 +428,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   2. A power HAL with interaction and launch boosts (COMPAT #13). Dec 8: the kukui port's libperfmgr HAL is
      grafted (vendor.sh step 9b, 005545a): our powerhint.json (touch: little 1716 MHz, big 1989 MHz, GPU 800 MHz
      floors; launch: everything at full speed for up to 5 s; Battery Saver caps the big cores at 1508 MHz and the GPU
-     at 500 MHz; no hint: the lowest floors). QEMU check pending (it has no cpufreq or devfreq: the HAL must still
-     start and answer, not crash-loop). For boot 14, alone with the formattable `/data` (one speed change per boot).
+     at 500 MHz; no hint: the lowest floors). QEMU: works with stand-in nodes (it has no cpufreq or devfreq); under
+     stress a failing write loop costs about 1% of a core but floods the logs, and the Duet's boot 12 logs show all
+     five paths exist. Boot 14, alone with the formattable `/data` (one speed change per boot). info.txt answers
+     it 5 minutes after boot (running, failed writes, each node's value or MISSING) and again with the hint counts.
   3. Overlay planes in drm_hwcomposer (`generic` backend; QEMU first, then the Duet). The kukui port runs the
      generic backend on krane with `vendor.hwc.drm.scale_with_gpu=true` and a kernel patch,
      `bringup/kernel/mtk-drm-mt8183-min-fb-size.patch` (MT8183's mode_config min width/height 1 instead of 64): the
