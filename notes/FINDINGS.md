@@ -1776,3 +1776,25 @@ fb idle-state path).
   layers (MT8183's OVL does 0° and 180° only) and scaled ones go to the GPU. A plane that accepts a layer but shows
   it wrong would be a kernel or driver bug: the briefing asks for flicker, stale bars, wrong colours, see-through
   windows. The way back is boot 14's image (an update keeps the data).
+- **Translucent pixels will blend wrong (checked Dec 8, expected on the Duet):** MT8183's OVL can't blend
+  premultiplied alpha: MediaTek's own 2024 series ("Fix degradation problem of alpha blending", Jason-JH Lin, tested
+  on MT8173/8183/8186) removed `blend_modes` for MT8173 and MT8183, so their planes have an `alpha` property but no
+  `pixel blend mode`, and the driver blends per-pixel alpha as coverage (`mtk_ovl_fmt_convert`: `blend_mode` stays
+  COVERAGE unless the SoC lists PREMULTI). drm_hwcomposer's `DrmPlane::IsValidForLayer` accepts premultiplied (and
+  opaque) layers on a plane without that property, because KMS's default is premultiplied, and Android's layers and
+  its client target are premultiplied. So a partly transparent pixel on a plane is multiplied by alpha twice: a
+  white pixel at alpha a shows a² instead of a (at a = 0.5, 25% too dark). Opaque and fully transparent pixels are
+  exact; black is exact (shadows). What shows: darker anti-aliased edges of light icons and text over dark
+  backgrounds, light see-through panels greyer. The kukui port runs krane this way. Doing it right means sending
+  every non-opaque layer to the GPU, which needs drm_hwcomposer rebuilt (ours is Cuttlefish's prebuilt APEX; no
+  property controls it) and in desktop mode keeps little more than the wallpaper on planes (freeform windows have
+  rounded, so non-opaque, corners). The boot 15 briefing asks the user whether it's visible and whether it bothers
+  them.
+- **Plane types on the Duet:** `mtk_crtc_plane_type()` makes the CRTC's first plane primary, the last cursor and
+  the rest overlays: with OVL0 + OVL_2L0 that's 1 primary, 4 overlay, 1 cursor (the mouse pointer).
+- **The user's crashes, retried on boot 15's warm snapshot (Dec 8):** no repro, and inconclusive. Before the switch to
+  user 10 the battery pages were refused ("intended for user 10, but it's not allowlisted for USER_SYSTEM (which is
+  the current user)"). `am switch-user 10` then loaded the guest to 40, and system_server's finalizer watchdog killed
+  it (`ApkAssets.finalize() timed out after 10 seconds`): the other nine crashes were DeadSystemException. On the
+  Duet the battery page and Tips need boot 13b's logs.
+
