@@ -272,7 +272,7 @@ service gbos-bt /vendor/bin/gbos-bt.sh
 
 # Apps compiled ahead of time (COMPAT #34): the built-in apps are never compiled on this system (mica's precompiled
 # code is ARMv8.2, so it was dropped; background dexopt needs idle + charging and each update discards its work).
-# gbos-dexopt.sh (below) runs Android's background dexopt once, a few minutes after boot, on the Duet only.
+# gbos-dexopt.sh (below) runs Android's background dexopt once, 20 minutes after boot, on the Duet only.
 on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
     start gbos-dexopt
 
@@ -488,15 +488,15 @@ sudo sed -i '/^    class hal$/a\    disabled' $f
 for f in gbos-btaddr gbos-bt.sh; do sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/$f; done
 # gbos-dexopt.sh (COMPAT #34): `cmd package bg-dexopt-job` runs ART's background job now (speed-profile: what each
 # app's profile marks hot; apps without one stay verified). Only on real hardware: under QEMU's TCG it would run for
-# hours (QEMU boots with the Duet's command line too, so the target property can't tell them apart). It waits 3
-# minutes so the desktop settles first. The user prefers speed to a cool Duet (Dec 8). Results: vendor.gbos.dexopt,
+# hours (QEMU boots with the Duet's command line too, so the target property can't tell them apart). It waits 20
+# minutes: after the Bluetooth test (boot 13's idle-state test needs idle CPUs, and a compile keeps them busy). The user prefers speed to a cool Duet (Dec 8). Results: vendor.gbos.dexopt,
 # logcat (tag gbos-dexopt; ArtService logs each package), and info.txt's late block.
 sudo tee $SV/bin/gbos-dexopt.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet: compile the built-in apps once after boot (scripts/vendor.sh; COMPAT #34)
 log() { /system/bin/log -t gbos-dexopt -p i "$*"; setprop vendor.gbos.dexopt "$*"; }
 if ! tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q 'google,krane'; then log "skipped: not a Duet"; exit 0; fi
-sleep 180
+sleep 1200
 t0=$(cut -d. -f1 /proc/uptime); log "running since ${t0} s"
 r=$(cmd package bg-dexopt-job 2>&1 | tr '\n' ' ' | cut -c1-200)
 log "done in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: ${r:-no output}"

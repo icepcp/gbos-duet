@@ -1660,6 +1660,6 @@ and about overlay planes, power and thermal HALs, and SVS.
 
 **Boot 13b's image, warm QEMU boot** (6.5 min): mica's serviceability app installed from `/vendor/priv-app`
 (re-signed); Task Manager opened for user 10 and kept running, 0 crashes (it crashed at launch under boot 13's image).
-`gbos-dexopt` logged "skipped: not a Duet" (the device tree is QEMU's). ART Service's `dumpsys package dexopt` prints
+`gbos-dexopt` (20 minutes after boot on the Duet: boot 13's Bluetooth idle-state test needs idle CPUs first) logged "skipped: not a Duet" (the device tree is QEMU's). ART Service's `dumpsys package dexopt` prints
 `[status=<filter>]` per package; on this uncompiled guest: 78 `verify`, 5 `unknown`. The image also carries the
 kernel with sdhci-pci and Terminus 16x32, and Android's console pinned to 8x16.
