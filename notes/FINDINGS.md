@@ -1721,3 +1721,9 @@ fb idle-state path).
 - **Permissive:** KERN-A 10, KERN-B 15 with one try. KERN-B is KERN-A's copy while the live image is permissive.
 - **Built in, as the installer needs** (no modules in its initramfs): eMMC host, xHCI, USB storage, keys, the
   display path, fbcon, exFAT, ext4 (`kernel/out/.config`).
+- **The menu with real keys** (`test_installer.sh menu`, virtio keyboard through QEMU's monitor): all checks pass,
+  including the safety ones (a short press on Install cancels and nothing is written; a 2.5 s press starts it). The
+  first version of the test died silently: `grep -c` exits 1 when it counts 0, and `set -e` ended the script.
+- **First start after an install:** formatting `/data` took 10 s (mke2fs) and 13.6 s in all under QEMU (17.9 GiB,
+  virtio-scsi). The Duet's ~100 GiB takes longer, and there's no boot animation: the install briefing must ask for
+  15 minutes of patience.

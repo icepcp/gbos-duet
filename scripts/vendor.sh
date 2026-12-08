@@ -699,6 +699,16 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Bluetooth UART now: [$(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null)]; its interrupts per CPU: [$(grep -E 'ttyS1|11003000' /proc/interrupts | tr -s ' ')]"
     echo "CPU idle states entered so far: $(idlecount)"
   } >> $D/info.txt ) &
+# The power HAL, early (COMPAT #13; vendor.sh step 9b): 5 minutes after boot completes, so a short session still
+# answers whether it runs and whether its writes land (the late block below adds the hint counts). libperfmgr retries
+# a failed write every 500 ms, forever: the failed-write count and the HAL's denials show a wrong path or label.
+( i=0; while [ "$(getprop sys.boot_completed)" != 1 ] && [ $i -lt 360 ]; do sleep 5; i=$((i + 1)); done; sleep 300
+  { echo; echo "Power HAL at $(up) s: [$(getprop init.svc.vendor.power-hal-aidl)], exits: $(dmesg | grep -c "Service 'vendor.power-hal-aidl'.*exited"), config [$(getprop vendor.powerhal.config)], failed node writes so far: $(logcat -d | grep -c 'Failed to write to node'), hal_power_default denials: $(dmesg | grep -c 'scontext=u:r:hal_power_default')"
+    printf 'Its nodes now:'; for f in /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq \
+        /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq /sys/class/devfreq/13040000.gpu/min_freq /sys/class/devfreq/13040000.gpu/max_freq; do
+      if [ -e $f ]; then printf ' %s=%s' ${f#/sys/} "$(cat $f)"; else printf ' %s=MISSING' ${f#/sys/}; fi; done; echo
+    echo "devfreq devices: $(ls /sys/class/devfreq 2>/dev/null | tr '\n' ' ')"
+  } >> $D/info.txt ) &
 # gbos-dexopt's result (COMPAT #34): once it's done, or after 60 minutes
 ( i=0; while ! getprop vendor.gbos.dexopt | grep -q -E '^(done|skipped)' && [ $i -lt 720 ]; do sleep 5; i=$((i + 1)); done
   { echo; echo "App compilation (gbos-dexopt, at $(up) s): [$(getprop vendor.gbos.dexopt)]"

@@ -486,7 +486,11 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   QEMU"): Install, first-stage boot from the eMMC and Copy logs work. The first run's `/data` was 8 MiB (fix: `/data`
   formattable, zeroed userdata payload, 005545a). Rerun: all five work (install; boot to the desktop with a 17 GiB
   `/data`, on virtio-scsi since QEMU's SD card is too slow for a whole first boot; Copy logs; Update, data kept;
-  Permissive). Every driver the installer needs is built in. Next: build the installer from the live image the
+  Permissive), and the menu with real key presses (`test_installer.sh menu`: a short press on Install cancels, a
+  2.5 s one starts it). Every driver the installer needs is built in. The first start after an install has a long
+  black screen (format + first boot): the install briefing must say up to 15 minutes, don't power off.
+  Build the installer in the same build as the validated live image, at its commit: its fstab guard reads the
+  current stage, and its KERN-A comes from the current kernel tree. Next: build the installer from the live image the
   user has validated (14 or later) and send it with a briefing; booting with the live stick attached too is untested.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,

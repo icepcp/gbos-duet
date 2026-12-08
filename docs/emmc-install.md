@@ -106,7 +106,11 @@ busybox has no `mountpoint` applet (now a `/proc/mounts` check).
   built in. Checked in `kernel/out/.config` (Dec 8): the MediaTek eMMC host, xHCI and its PHYs, USB storage and
   UAS, the volume keys (gpio-keys) and power button (cros-ec keyboard), evdev, the display path (mediatek-drm, the
   BOE panel driver, DSI PHY, PWM backlight, IOMMU, SMI, MMSYS, power domains, PMIC), fbcon, exFAT and ext4: all `=y`.
-  Still for the Duet itself: depthcharge booting the installer's KERN-A, and the keys.
+  Still for the Duet itself: depthcharge booting the installer's KERN-A, and its real keys.
+- **The menu and keys** (`scripts/test_installer.sh menu`; test mode skips them): QEMU's virtio keyboard (built in)
+  through the monitor, arrows for the volume keys and Enter for power, against a blank scratch disk. The arrows move
+  the selection; a short press on Install cancels and writes nothing; only a 2.5 s press starts it (stopped while
+  it checks the payload: the disk stayed blank). All pass (Dec 8).
 
 ## The eMMC layout
 
@@ -128,6 +132,14 @@ With both disks attached, the same GUIDs on both would let init pick the wrong o
 (AOSP's `boot_part_uuid` support); partition names come from the kernel, so `mmcblk0pN` needs nothing.
 
 ## Booting after the install
+
+**The first boot takes longer, with no boot animation (it's off):** Android formats `/data` inside metadata
+encryption, then compiles the boot image and verifies every app. Under QEMU the format was quick (mke2fs 10 s for
+17.9 GiB with lazy inode tables; the whole encrypt-and-format step 13.6 s, on virtio-scsi); the Duet's ~100 GiB is
+more metadata, and mke2fs may also discard the whole partition first, so allow minutes, not seconds. The rest is the
+usual first boot (about 3 minutes on the stick). The briefing should say: a black screen for up to 15 minutes on the
+first start after an install is expected; don't power off.
+
 
 At the developer screen, choose "Boot from internal disk" (or wait: internal is developer mode's default).
 **Never choose "Enable OS verification":** that leaves developer mode, and then only a ChromeOS recovery stick boots.
