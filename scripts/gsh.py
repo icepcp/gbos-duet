@@ -3,7 +3,8 @@
 import socket, sys, time, random, os, re
 cmd = sys.argv[1]; to = float(sys.argv[2]) if len(sys.argv) > 2 else 60
 m = 'MK%d' % random.randint(10**6, 10**7)
-s = socket.socket(socket.AF_UNIX); s.connect(os.path.expanduser('~/gbos-duet/build/out/serial.sock'))
+# QRUN: the run directory of a second guest (run_qemu.sh)
+s = socket.socket(socket.AF_UNIX); s.connect(os.path.join(os.environ.get('QRUN') or os.path.expanduser('~/gbos-duet/build/out'), 'serial.sock'))
 q = cmd.replace("'", "'\\''")
 # output goes through a file on /dev (tmpfs, there from first-stage init on, unlike /data) so it can't interleave
 # with the console echoing the command line

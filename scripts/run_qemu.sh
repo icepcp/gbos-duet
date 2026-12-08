@@ -3,6 +3,9 @@
 # GUEST=usb boots the Duet live-USB image instead (see below). GUEST=emmc boots what the eMMC installer wrote
 # (scripts/test_installer.sh install) the same way, from a QEMU sd-card standing in for the eMMC.
 # Serial: out/serial.sock (log: out/serial.log). Monitor: out/mon.sock. VNC: localhost:5901.
+# A second guest at the same time: QRUN=<dir> puts its sockets, serial log and clean-stop marker there (gsh.py,
+# qemu_wait.sh and qemu_stop.sh take the same QRUN), with ADBPORT and VNC (display number) of its own, and, for
+# GUEST=usb, OVERLAY=<file> for its overlay. Warm saves (qemu_warm_save.sh) are for the default guest only.
 B=~/gbos-duet/build; O=$B/out; E=~/gbos-duet/dl/emu/arm64-v8a
 # SELINUX=enforcing boots SELinux enforcing (both guests); the default, as on the Duet so far, is permissive.
 # ADBTCP=0 boots without androidboot.gbos.adbtcp=1, as the Duet does: adb then stays off (COMPAT.md #1), so use the
@@ -36,7 +39,7 @@ if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
   # image, which skips the ~18 minutes of first-boot compilation (boot image + app verification). Only when
   # build/out/usb/state.txt (build_usb.sh) matches the saved one: same layout, same metadata/gbos_logs filesystems,
   # same system, system_ext and product content. vendor, system_dlkm and the kernel may differ.
-  OV=$O/usb-test.qcow2; WB=$O/warm/usb-warm.qcow2
+  OV=${OVERLAY:-$O/usb-test.qcow2}; WB=$O/warm/usb-warm.qcow2
   # GUEST=emmc writes to the installed image itself, as the Duet writes to its eMMC: the installer's Update and Copy
   # logs tests run on what Android left there. On an SD host the disk is mmcblk0, as on the Duet.
   if [ "$GUEST" = emmc ]; then :
@@ -49,11 +52,15 @@ if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
   fi
   DRIVE="-drive if=none,id=d0,file=$OV,format=qcow2,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
   [ "$GUEST" = emmc ] && DRIVE="-device sdhci-pci -drive if=none,id=d0,file=$IMG,format=raw,cache=unsafe -device sd-card,drive=d0"
+  # EMMC_BUS=scsi: the same disk on virtio-scsi. QEMU's SD card moves ~5 MB/s (the install took 55 minutes), too
+  # slow for Android's first boot to finish (Dec 8: system_server not up after 58 minutes). The sd-card run shows
+  # what's eMMC-specific (mmcblk0, the format); this one shows the installed system boots. init finds it by GUID.
+  [ "$GUEST" = emmc ] && [ "${EMMC_BUS:-sd}" = scsi ] && DRIVE="-drive if=none,id=d0,file=$IMG,format=raw,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
 fi
-rm -f $O/serial.sock $O/mon.sock $O/clean-stop
+R=${QRUN:-$O}; mkdir -p $R; rm -f $R/serial.sock $R/mon.sock $R/clean-stop
 exec qemu-system-aarch64 -M virt,gic-version=3 -accel tcg,thread=multi -cpu ${CPU:-cortex-a72} -smp ${SMP:-$(nproc)} -m ${MEM:-4096} \
   -kernel $KERNEL -initrd $INITRD -append "$CMD" $DRIVE \
   -device virtio-gpu-pci,xres=1280,yres=800,edid=on -device virtio-keyboard-pci -device virtio-tablet-pci \
-  -device virtio-rng-pci -netdev user,id=n0,hostfwd=tcp:127.0.0.1:5555-:5555 -device virtio-net-pci,netdev=n0 \
-  -chardev socket,id=s0,path=$O/serial.sock,server=on,wait=off,logfile=$O/serial.log -serial chardev:s0 \
-  -monitor unix:$O/mon.sock,server,nowait -display none -vnc 127.0.0.1:1
+  -device virtio-rng-pci -netdev user,id=n0,hostfwd=tcp:127.0.0.1:${ADBPORT:-5555}-:5555 -device virtio-net-pci,netdev=n0 \
+  -chardev socket,id=s0,path=$R/serial.sock,server=on,wait=off,logfile=$R/serial.log -serial chardev:s0 \
+  -monitor unix:$R/mon.sock,server,nowait -display none -vnc 127.0.0.1:${VNC:-1}

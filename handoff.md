@@ -247,6 +247,14 @@ After `scripts/sources.sh`, these scripts run in order and turn the downloads in
    - `scripts/qemu_wait.sh '<guest shell condition>' [timeout] [poll]` waits until the condition holds in the
      guest (over the serial shell), e.g. `'[ "$(getprop sys.boot_completed)" = 1 ]'` or
      `'pidof gbos-hwcheck'`. Run it in the background and stop QEMU as soon as the change is verified.
+   - **Two guests at once (Dec 8):** `QRUN=<dir> ADBPORT=5556 VNC=2 [OVERLAY=<file>] scripts/run_qemu.sh` puts the
+     second guest's sockets, serial log and clean-stop marker in `<dir>`; `gsh.py`, `qemu_wait.sh` and
+     `qemu_stop.sh` take the same `QRUN` (they find their QEMU by its serial-socket path, not by name). Worth it when
+     one guest waits on I/O (the eMMC tests). Never edit `qemu_wait.sh` while one runs: bash reads scripts as it goes.
+   - **The installed eMMC:** `scripts/test_installer.sh install|update|logs|permissive` runs the installer's test
+     mode (QEMU sd-card as the eMMC, `build/out/installer/emmc.img`); `GUEST=emmc scripts/run_qemu.sh` boots that
+     disk from the sd-card (mmcblk0, as on the Duet; too slow to finish a first boot), `EMMC_BUS=scsi` from
+     virtio-scsi (fast). `build/out/installer/emmc-installed.img` is a copy of the last fresh install.
 8. On the Duet: follow `docs/duet-usb.md`.
 
 **Inspecting the guest:**
