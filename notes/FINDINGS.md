@@ -1687,3 +1687,25 @@ a 32 GiB QEMU `sd-card` on `sdhci-pci` standing in for the eMMC (`mmcblk0`, as o
   Normal boots don't change: an encrypted userdata doesn't mount raw, and its ciphertext is never all zeros.
 - **Copy logs** (against that disk): the eMMC's boot folder (logcat, kernel, thermal, info) arrived in a
   `logs-<date>` folder on the stick's exFAT partition, read back on the host.
+- **The rerun** (`/data` formattable, PAYLOAD-DATA zeros): first-stage logged "mmcblk0p6 is wiped and /data ext4 is
+  formattable. Format it."; `/data` came up at 17 GiB. QEMU's SD card is too slow to finish Android's first boot
+  (about 5 MB/s; at 58 minutes system_server still wasn't up, the console barely answered): `run_qemu.sh` gained
+  `EMMC_BUS=scsi`, the same disk on virtio-scsi. From there the installed system booted to the desktop (55 minutes
+  with another guest sharing the host; user 10, no crashes, `super` from the installed disk, 17 GiB `/data`).
+
+## The libperfmgr power HAL under QEMU (Dec 8)
+
+The kukui port's HAL (vendor.sh step 9b) started at late-fs in `hal_power_default`, parsed our powerhint.json
+(5 nodes, 9 actions), registered `IPower/default` version 6, and never restarted. After boot, its dump counted the
+framework's hints (INTERACTION 4, LAUNCH 2). Its warnings are optional features ("PreferIdleSet" task profile, the
+fb idle-state path).
+- **QEMU has no cpufreq or devfreq:** every node write failed, and libperfmgr retries a failed write every 500 ms,
+  forever (FileNode::Update), logging five lines each time (2855 lines by the end) while holding the looper's lock.
+  On the Duet the writes succeed and the looper sleeps. QEMU now gets stand-in files (`/dev/gbos-power/*`, via
+  `vendor.powerhal.config=powerhint-qemu.json` when `ro.boot.hardware.vulkan=pastel`, which only run_qemu.sh sets).
+- **system_server restarted once** in that boot (two guests sharing the host's 4 cores): its watchdog killed it
+  after the main thread spent 184 s in one message, during an app launch, and the trace shows that thread in
+  `PowerManagerService.nativeSetPowerMode`. But at the dump it had already returned from the native call (it waited
+  in `artJniMethodEnd` for the runtime), and no thread was in a power HAL call. The HAL's `setMode` is oneway; only
+  the first `isModeSupported` per mode is synchronous. So CPU starvation is likelier than the HAL. The check: a
+  single-guest boot with the stand-ins.

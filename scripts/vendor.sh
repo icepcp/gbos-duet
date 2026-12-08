@@ -705,7 +705,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Compiler filters now: $(dumpsys package dexopt 2>/dev/null | grep -o -E 'status=[a-z-]+' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
     # the power HAL (COMPAT #13; vendor.sh step 9b): running, its restarts, the speeds it set, the hints it got
     echo; echo "Power HAL (libperfmgr): [$(getprop init.svc.vendor.power-hal-aidl)], exits so far: $(dmesg | grep -c "Service 'vendor.power-hal-aidl'.*exited"); power.stats: [$(getprop init.svc.vendor.power.stats-default)]"
-    echo "CPU speed floors now: policy0 $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null), policy4 $(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq 2>/dev/null)"
+    echo "CPU speed floors now: policy0 $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null), policy4 $(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq 2>/dev/null); power HAL config [$(getprop vendor.powerhal.config)]; stand-ins (QEMU): $(cat /dev/gbos-power/* 2>/dev/null | tr '\n' ' ')"
     for d in /sys/class/devfreq/*; do [ -e $d ] || continue
       echo "devfreq $(basename $d): $(cat $d/governor) min $(cat $d/min_freq) max $(cat $d/max_freq) now $(cat $d/cur_freq); speeds: $(cat $d/available_frequencies)"; done
     dumpsys android.hardware.power.IPower/default 2>&1 | head -60 | sed 's/^/  /'
@@ -858,6 +858,26 @@ sudo tee $SV/etc/powerhint.json >/dev/null <<'EOF'
 }
 EOF
 python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" $SV/etc/powerhint.json || { echo "powerhint.json doesn't parse" >&2; exit 1; }
+# Under QEMU (no cpufreq, no devfreq) libperfmgr's writes fail, and it retries them every 500 ms, forever, holding
+# its lock (libperfmgr FileNode::Update): not how it runs on the Duet. So QEMU gets stand-in files in /dev and a
+# config naming them (the HAL reads /vendor/etc/${vendor.powerhal.config}). ro.boot.hardware.vulkan=pastel is on
+# run_qemu.sh's command line only (QEMU boots the Duet's command line otherwise). Dec 8: a two-guest QEMU boot had
+# system_server killed by its watchdog (main thread 184 s in one message, around an app launch); no thread was in
+# a power HAL call at the dump, so CPU starvation is likelier; the single-guest boot with these stand-ins checks it.
+sudo sed -E 's#/sys/devices/system/cpu/cpufreq/(policy[0-9])/#/dev/gbos-power/\1_#; s#/sys/class/devfreq/13040000\.gpu/#/dev/gbos-power/gpu_#' \
+  $SV/etc/powerhint.json | sudo tee $SV/etc/powerhint-qemu.json >/dev/null
+[ "$(sudo grep -c '/dev/gbos-power/' $SV/etc/powerhint-qemu.json)" = 5 ] || { echo "powerhint-qemu.json: paths not replaced" >&2; exit 1; }
+sudo tee $SV/etc/init/gbos-power-qemu.rc >/dev/null <<'EOF'
+# gbos-duet: QEMU only: stand-in speed-limit files for the power HAL (scripts/vendor.sh, step 9b)
+on early-init && property:ro.boot.hardware.vulkan=pastel
+    mkdir /dev/gbos-power 0755 root root
+    write /dev/gbos-power/policy0_scaling_min_freq 793000
+    write /dev/gbos-power/policy4_scaling_min_freq 793000
+    write /dev/gbos-power/policy4_scaling_max_freq 1989000
+    write /dev/gbos-power/gpu_min_freq 300000000
+    write /dev/gbos-power/gpu_max_freq 800000000
+    setprop vendor.powerhal.config powerhint-qemu.json
+EOF
 # 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
 #    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the
 #    labels set by hand above. rebuild.sh checks all four partitions' labels before packing.

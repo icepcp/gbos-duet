@@ -70,14 +70,17 @@ Bluetooth does).
     alone.
   - Each payload is a whole number of MiB (the installer copies MiB blocks).
   - metadata and gbos_logs are made fresh with the eMMC's own filesystem UUIDs.
-  - userdata gets only an 8 MiB ext4 at its start. Android needs an ext4 superblock there to format it on first boot
-    (all zeros: a reboot loop, `build_usb.sh`). Whether a small one is enough is a QEMU test item.
+  - userdata's first 8 MiB are zeros. The vendor fstab marks `/data` `formattable`, so Android formats it at its
+    full size on first boot (checked under QEMU: 17 GiB on the 32 GiB test disk). A small ext4 there doesn't work:
+    fs_mgr encrypts a mountable filesystem in place at its own size (the first test got an 8 MiB `/data`), and
+    without `formattable` an all-zero userdata reboots forever (`build_usb.sh`). The builder refuses a live image
+    built without the formattable `/data`. Formatting adds to the first boot's time.
   - The installer's command line: `console=tty0 loglevel=4 gbos.installer=1`.
   - The console font: Terminus 16×32, which fbcon picks by itself on this panel once the kernel has it
     (`kernel/duet.config`). Android's command line pins 8×16 (`fbcon=font:VGA8x16`, `kernel/cmdline-duet.txt`).
 - **The eMMC table** (`layout()` in `installer/init`, checked on a 40 GiB file with `sgdisk -v`): as below, plus
   a protective MBR (`cgpt boot -p`), without which Linux ignores a GPT. super's metadata says 7 GiB (the live
-  image's); the partition is 12. Whether liblp accepts the larger partition is another QEMU test item.
+  image's); the partition is 12. liblp accepts that (QEMU: every logical partition mapped).
 - **Permissive mode** gives KERN-B (the permissive kernel) one try at priority 15, with KERN-A lowered to 10. After
   that one boot, depthcharge falls back to KERN-A. Install and Update put the priorities back.
 
@@ -85,6 +88,16 @@ Bluetooth does).
 not through depthcharge), the installer image as a SCSI disk through a qcow2 overlay, and a 32 GiB `sd-card` on
 `sdhci-pci` as the eMMC. Test mode accepts an SD card, which says it's removable. Found on the first run: this
 busybox has no `mountpoint` applet (now a `/proc/mounts` check).
+
+**Results (Dec 8; notes/FINDINGS.md, "The eMMC installer under QEMU"):**
+- **Install:** works (55 minutes under emulation: QEMU's SD card moves ~5 MB/s). Table valid, written partitions
+  match the payload.
+- **Booting the eMMC:** from the SD card (`GUEST=emmc scripts/run_qemu.sh`), first-stage init found `mmcblk0` by
+  KERN-A's GUID, mounted metadata, mapped super, and formatted `/data` at 17 GiB; the rest of the first boot is too
+  slow on QEMU's SD card to finish (system_server not up after 58 minutes). The same disk on virtio-scsi
+  (`EMMC_BUS=scsi`) boots to the desktop: user 10, no crashes.
+- **Copy logs:** works (the eMMC's boot folder arrives on the stick's exFAT).
+- **Update** and **Permissive:** next.
 
 ## The eMMC layout
 
