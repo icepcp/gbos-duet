@@ -414,6 +414,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   (Task Manager). Contents: mica's serviceability app (Task Manager and Tips crash without it: COMPAT #29),
   the kernel with sdhci-pci and Terminus 16x32, Android's console pinned to 8x16. Warm QEMU check: Task Manager
   opens for user 10 without "Failed to bind". The battery page's crash needs the Duet's logs.
+- [ ] **Boot 14 image (Dec 8; built, not sent: after 13b's logs):** `build/out/archive/gbos-duet-usb-20261208-boot14.img.zst`,
+  sha256 `5dbcb9dc…fdb080646`, sources at `6e9aa82` (vendor.sh unchanged since), briefing
+  `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). Contents: 13b plus the libperfmgr
+  power HAL and the formattable `/data`. Still permissive: enforcing waits for 13b's denials (the 13b briefing had
+  promised it for 14; the 14 briefing says it moved). QEMU, alone: cold boot 25.8 min, no crashes, the hints move the
+  limits; saved as the warm snapshot.
 - [ ] **Speed (the user prefers speed to a cool Duet, Dec 8):** in order of payoff for the risk:
   1. Compile the built-in apps after each update on the Duet (COMPAT #34): `cmd package bg-dexopt-job` from a
      gbos service once boot completes, Duet only (QEMU's TCG would take hours); measure app starts before and after.
