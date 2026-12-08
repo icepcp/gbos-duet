@@ -409,8 +409,17 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [ ] **Speed (the user prefers speed to a cool Duet, Dec 8):** in order of payoff for the risk:
   1. Compile the built-in apps after each update on the Duet (COMPAT #34): `cmd package bg-dexopt-job` from a
      gbos service once boot completes, Duet only (QEMU's TCG would take hours); measure app starts before and after.
-  2. A power HAL with interaction and launch boosts (COMPAT #13).
-  3. Overlay planes in drm_hwcomposer (`generic` backend; QEMU first, then the Duet).
+  2. A power HAL with interaction and launch boosts (COMPAT #13). Dec 8: the kukui port's libperfmgr HAL is
+     grafted (vendor.sh step 9b, 005545a): our powerhint.json (touch: little 1716 MHz, big 1989 MHz, GPU 800 MHz
+     floors; launch: everything at full speed for up to 5 s; Battery Saver caps the big cores at 1508 MHz and the GPU
+     at 500 MHz; no hint: the lowest floors). QEMU check pending (it has no cpufreq or devfreq: the HAL must still
+     start and answer, not crash-loop). For boot 14, alone with the formattable `/data` (one speed change per boot).
+  3. Overlay planes in drm_hwcomposer (`generic` backend; QEMU first, then the Duet). The kukui port runs the
+     generic backend on krane with `vendor.hwc.drm.scale_with_gpu=true` and a kernel patch,
+     `bringup/kernel/mtk-drm-mt8183-min-fb-size.patch` (MT8183's mode_config min width/height 1 instead of 64): the
+     status bar is 42 px wide in panel orientation, AddFB2 refused it, and drm_hwcomposer's contiguous client range
+     then sent the launcher to the GPU too (their measurement: 91% of the pixel work while scrolling the home
+     screen). Our kernel has their sbs-battery fix (patches/0003) but not this one.
   4. Hardware video decoding (COMPAT #35): a large job.
   A real thermal HAL and SVS save heat and power, not time: after those.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
@@ -458,8 +467,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   candidate.
 - [ ] Suspend: blocked on the live USB (wakelock in `gbos.rc`). Test on eMMC.
 - [ ] Install to eMMC, replacing ChromeOS (approved by the user, Dec 7; design in `docs/emmc-install.md`). Dec 8: the
-  prototype exists (`scripts/build_installer.sh`, `installer/init`, `tools/gbos-keys.c`), untested; next is its
-  QEMU test (the doc's "Testing" section):
+  prototype exists (`scripts/build_installer.sh`, `installer/init`, `tools/gbos-keys.c`). QEMU tests
+  (`scripts/test_installer.sh`, `GUEST=emmc scripts/run_qemu.sh`; notes/FINDINGS.md, "The eMMC installer under
+  QEMU"): Install, first-stage boot from the eMMC and Copy logs work. The first run's `/data` was 8 MiB (fix: `/data`
+  formattable, zeroed userdata payload, 005545a); the rerun's install and boot check that it formats at full size.
+  Still to test: Update over a booted install (data kept), Permissive, and booting with the live stick attached too.
+  The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
     before the wipe (the doc's table).
