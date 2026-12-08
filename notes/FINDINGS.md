@@ -1663,3 +1663,27 @@ and about overlay planes, power and thermal HALs, and SVS.
 `gbos-dexopt` (20 minutes after boot on the Duet: boot 13's Bluetooth idle-state test needs idle CPUs first) logged "skipped: not a Duet" (the device tree is QEMU's). ART Service's `dumpsys package dexopt` prints
 `[status=<filter>]` per package; on this uncompiled guest: 78 `verify`, 5 `unknown`. The image also carries the
 kernel with sdhci-pci and Terminus 16x32, and Android's console pinned to 8x16.
+
+## The eMMC installer under QEMU (Dec 8)
+
+`scripts/test_installer.sh <action>`: our kernel, the installer's initramfs, the installer image as a SCSI disk, and
+a 32 GiB QEMU `sd-card` on `sdhci-pci` standing in for the eMMC (`mmcblk0`, as on the Duet).
+- **Install** (55 minutes under TCG; the payload check reads 9.3 GiB, then every write is read back): the new
+  table checks out (`sgdisk -v`: no problems; KERN-A priority 15, tries 15, successful), and KERN-A, vbmeta and
+  metadata on the target match the payload's sha256. Found on the way: this busybox has no `mountpoint` applet; exFAT
+  volume labels hold 11 characters ("GBOS-DUET"); Azure's host kernel has no exFAT (exfat-fuse on a loop device);
+  an SD host says "removable" (test mode accepts it).
+- **Booting it** (`GUEST=emmc scripts/run_qemu.sh`): first-stage init found the disk through KERN-A's GUID ("Boot
+  device …/mmc0:4567 found via partition UUID"), mounted metadata, and mapped every logical partition. liblp takes
+  the 7 GiB super image in the 12 GiB partition as is.
+- **`/data` came out 8 MiB.** The installer's userdata payload was an 8 MiB ext4, meant to make Android format the
+  partition. fs_mgr (AOSP `fs_mgr.cpp`, `mount_all`) does this instead: a filesystem that mounts gets metadata
+  encryption *in place*, at its own size; only a partition that fails to mount, is "wiped" (libcutils
+  `partition_wiped`: its first 4 KiB all 0x00 or all 0xFF) and is marked `formattable` in the fstab gets formatted,
+  at full size. Our fstab's `/data` had no `formattable`, which is why an all-zero userdata had looped
+  (`build_usb.sh`'s note): it went to `cryptfs mountFstab`, which needs a key that doesn't exist yet. The live stick
+  avoids both with a full-size empty ext4 (encrypted in place). With 3.4 MiB, dex2oat and the package cache failed
+  ("No space left on device"). Fix: `/data` is `formattable` (vendor.sh), and PAYLOAD-DATA is 8 MiB of zeros.
+  Normal boots don't change: an encrypted userdata doesn't mount raw, and its ciphertext is never all zeros.
+- **Copy logs** (against that disk): the eMMC's boot folder (logcat, kernel, thermal, info) arrived in a
+  `logs-<date>` folder on the stick's exFAT partition, read back on the host.
