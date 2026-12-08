@@ -484,8 +484,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   prototype exists (`scripts/build_installer.sh`, `installer/init`, `tools/gbos-keys.c`). QEMU tests
   (`scripts/test_installer.sh`, `GUEST=emmc scripts/run_qemu.sh`; notes/FINDINGS.md, "The eMMC installer under
   QEMU"): Install, first-stage boot from the eMMC and Copy logs work. The first run's `/data` was 8 MiB (fix: `/data`
-  formattable, zeroed userdata payload, 005545a); the rerun's install and boot check that it formats at full size.
-  Still to test: Update over a booted install (data kept), Permissive, and booting with the live stick attached too.
+  formattable, zeroed userdata payload, 005545a). Rerun: all five work (install; boot to the desktop with a 17 GiB
+  `/data`, on virtio-scsi since QEMU's SD card is too slow for a whole first boot; Copy logs; Update, data kept;
+  Permissive). Every driver the installer needs is built in. Next: build the installer from the live image the
+  user has validated (14 or later) and send it with a briefing; booting with the live stick attached too is untested.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement

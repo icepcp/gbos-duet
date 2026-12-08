@@ -97,7 +97,16 @@ busybox has no `mountpoint` applet (now a `/proc/mounts` check).
   slow on QEMU's SD card to finish (system_server not up after 58 minutes). The same disk on virtio-scsi
   (`EMMC_BUS=scsi`) boots to the desktop: user 10, no crashes.
 - **Copy logs:** works (the eMMC's boot folder arrives on the stick's exFAT).
-- **Update** and **Permissive:** next.
+- **Update** (46 minutes under emulation), over the installed and booted disk: userdata's start and the whole
+  metadata partition hash the same before and after (the encryption key stays, so the data does); KERN-A back at
+  priority 15, KERN-B at 0. Booted afterwards: a file written to `/data` after the install was still there.
+- **Permissive:** KERN-A priority 10; KERN-B priority 15, one try, not successful: depthcharge boots it once, then
+  goes back to KERN-A. While the live image is itself permissive (so far), KERN-B is a copy of KERN-A.
+- **What QEMU can't show:** the installer's initramfs carries no kernel modules, so everything it touches must be
+  built in. Checked in `kernel/out/.config` (Dec 8): the MediaTek eMMC host, xHCI and its PHYs, USB storage and
+  UAS, the volume keys (gpio-keys) and power button (cros-ec keyboard), evdev, the display path (mediatek-drm, the
+  BOE panel driver, DSI PHY, PWM backlight, IOMMU, SMI, MMSYS, power domains, PMIC), fbcon, exFAT and ext4: all `=y`.
+  Still for the Duet itself: depthcharge booting the installer's KERN-A, and the keys.
 
 ## The eMMC layout
 

@@ -1715,3 +1715,9 @@ fb idle-state path).
   HAL's node table): idle 793/793 MHz, GPU 300 MHz; a swipe: little 1716, big 1989, GPU 800; a cold app launch: all
   three at full speed for its duration (requests expire after 5 s). During boot the framework also sent
   EXPENSIVE_RENDERING 27 times (GPU floor 800 MHz while it lasts).
+- **Update** (over the installed, booted disk; 46 minutes): userdata's first 4 KiB and the whole metadata partition
+  hash the same before and after; KERN-A back at priority 15, KERN-B at 0. Booted afterwards (6.5 minutes): a
+  file written to `/data` after the install was still there, no crashes, user 10.
+- **Permissive:** KERN-A 10, KERN-B 15 with one try. KERN-B is KERN-A's copy while the live image is permissive.
+- **Built in, as the installer needs** (no modules in its initramfs): eMMC host, xHCI, USB storage, keys, the
+  display path, fbcon, exFAT, ext4 (`kernel/out/.config`).
