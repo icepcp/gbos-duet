@@ -401,7 +401,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
 - [ ] **Boot 13 image (Dec 7 18:31; sent to the user):** `build/out/archive/gbos-duet-usb-20261207-boot13.img.zst`,
   sha256 `c7f36913…63e2a526`, sources at `3dfe2cf`, briefing `build/out/briefing-boot13.md`. QEMU check passed
   (Dec 8, notes/FINDINGS.md, "Boot 13 checked under QEMU"); warm snapshot saved from it.
-- [ ] **Next image (13b or 14):** mica's serviceability app (Task Manager and Tips crash without it: COMPAT #29),
+- [ ] **Boot 13b image (Dec 8; sent, replaces 13):** `build/out/archive/gbos-duet-usb-20261208-boot13b.img.zst`, sha256
+  `8d521aab…20cd8eb7`, sources at `656f2a1`, briefing `build/out/briefing-boot13b.md`. Warm QEMU check passed
+  (Task Manager). Contents: mica's serviceability app (Task Manager and Tips crash without it: COMPAT #29),
   the kernel with sdhci-pci and Terminus 16x32, Android's console pinned to 8x16. Warm QEMU check: Task Manager
   opens for user 10 without "Failed to bind". The battery page's crash needs the Duet's logs.
 - [ ] **Speed (the user prefers speed to a cool Duet, Dec 8):** in order of payoff for the risk:

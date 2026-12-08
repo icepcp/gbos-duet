@@ -13,7 +13,7 @@
 #     7 PAYLOAD-DATA    the start of userdata: an ext4 superblock, so Android formats it on first boot (all zeros
 #                       makes fs_mgr try to mount it and reboot forever: build_usb.sh)
 #     8 PAYLOAD-LOGS    gbos_logs: a 2 GiB ext4 "GBOS-LOGS" with the eMMC's UUID
-#     9 GBOS-INSTALL    exFAT, Microsoft basic data, so Windows opens it: README.txt, payload.txt (each payload's
+#     9 GBOS-INSTALL    exFAT (volume label "GBOS-DUET": exFAT allows 11 characters), Microsoft basic data, so Windows opens it: README.txt, payload.txt (each payload's
 #                       label, bytes and sha256: the installer checks them before writing, as Rufus doesn't read back),
 #                       and later install-log.txt and copied logs
 # Payload partitions have the ChromeOS "reserved" type: depthcharge never boots them and Windows leaves them alone.
@@ -76,14 +76,16 @@ image() {
   for l in $L; do n=$(stat -c %s $P/$l); [ $(( n % 1048576 )) = 0 ] || { echo "$l: $n bytes, not whole MiB" >&2; exit 1; }
     echo "$l $n $(sha256sum < $P/$l | cut -c1-64)" >> $W/payload.txt; done
   # 3. GBOS-INSTALL
-  truncate -s 0 $W/install.img; truncate -s 256M $W/install.img; mkfs.exfat -q -L GBOS-INSTALL $W/install.img >/dev/null
-  local M=$W/mnt; mkdir -p $M; sudo mount -o loop $W/install.img $M
+  truncate -s 0 $W/install.img; truncate -s 256M $W/install.img; mkfs.exfat -L GBOS-DUET $W/install.img >/dev/null
+  local M=$W/mnt; mkdir -p $M
+  local LD; LD=$(sudo losetup -f --show $W/install.img)   # (exfat-fuse wants a block device)
+  if grep -qw exfat /proc/filesystems; then sudo mount $LD $M; else sudo mount.exfat-fuse $LD $M; fi
   sudo cp $W/payload.txt $M/payload.txt
   printf '%s\r\n' "gbos-duet installer (docs/emmc-install.md in the repository)." "" \
     "Boot it on the Duet: developer screen, Boot from external disk. Volume keys move, power chooses." \
     "install-log.txt here records what it did; Copy logs puts the eMMC's newest boots in logs-<date> folders." \
     "If Windows offers to format another partition of this stick: Cancel." | sudo tee $M/README.txt >/dev/null
-  sudo umount $M
+  sudo umount $M; sudo losetup -d $LD
   # 4. the stick: 1 MiB, then each partition at a MiB boundary
   local mib=$(( 1 + 32 )); for l in $L; do mib=$(( mib + $(stat -c %s $P/$l) / 1048576 )); done; mib=$(( mib + 256 + 2 ))
   rm -f $IMG; truncate -s ${mib}M $IMG; sgdisk -Z $IMG >/dev/null

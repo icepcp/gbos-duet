@@ -18,7 +18,7 @@ deps() {
     adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip zip e2fsprogs \
     build-essential clang lld llvm bc flex bison libssl-dev libelf-dev u-boot-tools device-tree-compiler \
     vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev selinux-utils python3-setools \
-    busybox-static uuid-dev git   # + rustc/bindgen: scripts/kernel.sh toolchain. busybox-static, uuid-dev: the eMMC installer
+    busybox-static uuid-dev git exfatprogs exfat-fuse   # + rustc/bindgen: scripts/kernel.sh toolchain. busybox-static, uuid-dev, exfat*: the eMMC installer (the host kernel has no exfat)
   [ -s ~/.android/adbkey.pub ] || { mkdir -p ~/.android; adb start-server; adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; }
 }
 

@@ -23,8 +23,9 @@ ACTION=$(arg gbos.install); TEST=$(arg gbos.install.test)
 
 say() { echo "$*"; echo "[$(cut -d' ' -f1 /proc/uptime)] $*" >> $LOG; }
 part() { cgpt find -l "$1" 2>/dev/null | head -1; }      # a payload partition on the installer stick, by label
+mounted() { grep -q " $1 " /proc/mounts; }               # (this busybox has no mountpoint applet)
 keys() { if [ -n "$ACTION" ]; then echo power-long; else gbos-keys "$@"; fi; }
-savelog() { [ -n "$(part GBOS-INSTALL)" ] || return; mountpoint -q /inst || mount -t exfat "$(part GBOS-INSTALL)" /inst || return
+savelog() { [ -n "$(part GBOS-INSTALL)" ] || return; mounted /inst || mount -t exfat "$(part GBOS-INSTALL)" /inst || return
   cat $LOG >> /inst/install-log.txt; : > $LOG; sync; }
 halt_here() { savelog; umount /inst 2>/dev/null; sync
   if [ -n "$ACTION" ]; then poweroff -f; fi
@@ -34,9 +35,9 @@ halt_here() { savelog; umount /inst 2>/dev/null; sync
 target() {
   t=/sys/block/mmcblk0
   [ -e $t ] || { echo "no built-in storage (mmcblk0) found"; return 1; }
-  [ "$(cat $t/removable)" = 0 ] || { echo "mmcblk0 is removable: not the built-in eMMC"; return 1; }
-  ty=$(cat $t/device/type 2>/dev/null); min=$((32 * 2097152))
-  [ "$TEST" = 1 ] && [ "$ty" = SD ] && min=$((16 * 2097152))
+  ty=$(cat $t/device/type 2>/dev/null); min=$((32 * 2097152)); sd=0
+  [ "$TEST" = 1 ] && [ "$ty" = SD ] && { min=$((16 * 2097152)); sd=1; }   # QEMU's sd-card: an SD host says removable
+  [ "$(cat $t/removable)" = 0 ] || [ $sd = 1 ] || { echo "mmcblk0 is removable: not the built-in eMMC"; return 1; }
   [ "$ty" = MMC ] || { [ "$TEST" = 1 ] && [ "$ty" = SD ]; } || { echo "mmcblk0 is '$ty', not MMC"; return 1; }
   [ "$(cat $t/size)" -ge $min ] || { echo "mmcblk0 is too small: $(( $(cat $t/size) / 2097152 )) GiB"; return 1; }
 }
@@ -46,7 +47,7 @@ ours() { [ "$(cgpt show -i 1 -u $E 2>/dev/null | tr a-f A-F)" = "$(echo ${EP}1 |
 
 # --- the payload: partitions on this stick, with sizes and sha256 in GBOS-INSTALL/payload.txt -----------------------
 # Lines: <label> <bytes> <sha256>. Rufus doesn't read back what it wrote, so the payload is checked before any write.
-manifest() { savelog >/dev/null 2>&1; mountpoint -q /inst && cp /inst/payload.txt /tmp/payload.txt; [ -s /tmp/payload.txt ]; }
+manifest() { savelog >/dev/null 2>&1; mounted /inst && cp /inst/payload.txt /tmp/payload.txt; [ -s /tmp/payload.txt ]; }
 size_of() { awk -v l=$1 '$1==l{print $2}' /tmp/payload.txt; }
 sum_of() { awk -v l=$1 '$1==l{print $3}' /tmp/payload.txt; }
 check() { for l in "$@"; do
@@ -98,7 +99,7 @@ do_update() {
 }
 do_logs() {
   target || return 1; ours || { say "logs: the eMMC doesn't have Googlebook's table"; return 1; }
-  savelog; mountpoint -q /inst || { say "can't open this stick's GBOS-INSTALL partition"; return 1; }
+  savelog; mounted /inst || { say "can't open this stick's GBOS-INSTALL partition"; return 1; }
   mount -t ext4 -o ro ${E}p7 /emlogs || { say "can't open the eMMC's logs"; return 1; }
   o=/inst/logs-$(date +%Y%m%d-%H%M%S); mkdir -p $o
   for b in $(ls -d /emlogs/boot-* 2>/dev/null | tail -3); do cp -r $b $o/; done; cp /emlogs/*.txt $o/ 2>/dev/null

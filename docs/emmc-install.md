@@ -63,7 +63,9 @@ Bluetooth does).
   No devtmpfs in GKI: `/dev/console` and `/dev/null` are in the cpio, and `mdev -s` adds the rest.
 - **`scripts/build_installer.sh`** makes `build/out/gbos-duet-installer.img[.zst]` from the live image. Layout:
   1 KERN-A (the installer, 32 MiB), 2 PAYLOAD-KERN, 3 PAYLOAD-PERM, 4 PAYLOAD-VBMETA, 5 PAYLOAD-SUPER, 6 PAYLOAD-META,
-  7 PAYLOAD-DATA, 8 PAYLOAD-LOGS, 9 GBOS-INSTALL (exFAT, 256 MiB). About 9.7 GiB, so a 16 GB stick.
+  7 PAYLOAD-DATA, 8 PAYLOAD-LOGS, 9 GBOS-INSTALL (exFAT, 256 MiB; volume label "GBOS-DUET", since exFAT labels
+  hold 11 characters). About 9.7 GiB, so a 16 GB stick; 2.2 GB as `.img.zst`. The build host's Azure kernel has no
+  exFAT, so the builder writes the files through exfat-fuse on a loop device.
   - Payload partitions have the ChromeOS "reserved" type: depthcharge never boots them, and Windows leaves them
     alone.
   - Each payload is a whole number of MiB (the installer copies MiB blocks).
@@ -78,6 +80,11 @@ Bluetooth does).
   image's); the partition is 12. Whether liblp accepts the larger partition is another QEMU test item.
 - **Permissive mode** gives KERN-B (the permissive kernel) one try at priority 15, with KERN-A lowered to 10. After
   that one boot, depthcharge falls back to KERN-A. Install and Update put the priorities back.
+
+**The QEMU test** (`scripts/test_installer.sh <action>`): our kernel with the installer's initramfs (direct boot,
+not through depthcharge), the installer image as a SCSI disk through a qcow2 overlay, and a 32 GiB `sd-card` on
+`sdhci-pci` as the eMMC. Test mode accepts an SD card, which says it's removable. Found on the first run: this
+busybox has no `mountpoint` applet (now a `/proc/mounts` check).
 
 ## The eMMC layout
 
