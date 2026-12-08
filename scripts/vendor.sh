@@ -154,9 +154,17 @@ sudo setfattr -n security.selinux -v u:object_r:vendor_apex_file:s0 $SV/apex/com
 #    servicemanager finds no HAL at all.
 sudo rm -f $SV/etc/init/hwc3.rc $SV/etc/vintf/manifest/hwc3.xml
 ! sudo grep -rq 'service vendor.hwcomposer-3' $SV/etc/init
-#    "client" backend: SurfaceFlinger composes everything (SwiftShader) into one buffer on the primary plane, as
-#    ranchu's client mode did. Overlay planes on mediatek-drm come later, with real GPU composition.
-echo "vendor.hwc.backend_override=client" | sudo tee -a $SV/build.prop >/dev/null
+#    Overlay planes (COMPAT #13, boot 15): the "generic" backend puts layers on the display controller's planes
+#    (MT8183: OVL0's 4 and OVL_2L0's 2), so the display hardware composes them instead of SurfaceFlinger drawing
+#    every pixel with the GPU each frame; what a plane can't show goes to one GPU-composed client layer. As the
+#    kukui port runs krane: layers that need scaling (the OVLs can't scale) go to the GPU (scale_with_gpu), and the
+#    kernel accepts framebuffers below 64x64 (kernel/patches/0006: the 42 px status bar). Until boot 14 this was the
+#    "client" backend (everything GPU-composed into one buffer on the primary plane, as ranchu's client mode).
+#    Under QEMU, virtio-gpu has a primary and a cursor plane only, so nearly everything stays client there.
+sudo tee -a $SV/build.prop >/dev/null <<'EOF'
+vendor.hwc.backend_override=generic
+vendor.hwc.drm.scale_with_gpu=true
+EOF
 #    Rescue Party stays off (persist.sys.disable_rescue=true): the emulator's system_ext build.prop sets it.
 #    Without it, a crash loop (a HAL that keeps dying, say) would end in "reboot recovery" + wipe prompt, which on
 #    a Chromebook is just a reboot, and the logs that would show the crash would be lost. The kukui LineageOS
@@ -601,6 +609,14 @@ up() { cut -d' ' -f1 /proc/uptime; }
 # Times each idle state was entered, for CPU 0 and CPU 1: "cpu0 WFI 1234, cpu-sleep 0, ...; cpu1 ..." (COMPAT #5)
 idlecount() { for c in 0 1; do printf 'cpu%s ' $c; for d in /sys/devices/system/cpu/cpu$c/cpuidle/state*; do [ -e $d ] || continue
   printf '%s %s, ' "$(cat $d/name)" "$(cat $d/usage)"; done; printf '; '; done; }
+# The compositor (COMPAT #13, overlay planes; vendor.sh step 6): the backend, how SurfaceFlinger's layers were
+# composed in the current frame (DEVICE = on a display plane, CLIENT = drawn by the GPU), and drm_hwcomposer's
+# counters since boot: "Pixel operations [TOTAL / GPU]" is the GPU's share of the pixel work (the kukui port: 91%
+# while scrolling the home screen before its fix), plus failed commits. Kernel refusals: "could not create drm fb".
+compositor() { dumpsys SurfaceFlinger > $ST.sf 2>&1
+  echo "Compositor: backend [$(getprop vendor.hwc.backend_override)], scale_with_gpu [$(getprop vendor.hwc.drm.scale_with_gpu)]; layers now: $(grep -o -E '\| +(DEVICE|CLIENT|CURSOR|SOLID_COLOR|SIDEBAND|DISPLAY_DECORATION|REFRESH_RATE_INDICATOR) +\|' $ST.sf | tr -d '| ' | sort | uniq -c | tr -s ' ' | tr '\n' ','); framebuffers refused so far: $(logcat -d | grep -c 'could not create drm fb')"
+  echo "drm_hwcomposer since boot: $(sed -n '/^-- drm_hwcomposer --/,/^OverlayProperties/p' $ST.sf | sed -n '/since system boot/,/^$/p' | grep -v -E 'since system boot|^$' | tr -s ' ' | tr '\n' ';')"
+  rm -f $ST.sf; }
 run=$(( $(cat $ST.runs 2>/dev/null || echo 0) + 1 )); echo $run > $ST.runs
 [ $run = 1 ] || step "start $run at $(up) s: the previous start died after: $(cat $ST 2>/dev/null)"
 i=0; while [ ! -b $P ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
@@ -708,6 +724,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
         /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq /sys/class/devfreq/13040000.gpu/min_freq /sys/class/devfreq/13040000.gpu/max_freq; do
       if [ -e $f ]; then printf ' %s=%s' ${f#/sys/} "$(cat $f)"; else printf ' %s=MISSING' ${f#/sys/}; fi; done; echo
     echo "devfreq devices: $(ls /sys/class/devfreq 2>/dev/null | tr '\n' ' ')"
+    compositor
   } >> $D/info.txt ) &
 # gbos-dexopt's result (COMPAT #34): once it's done, or after 60 minutes
 ( i=0; while ! getprop vendor.gbos.dexopt | grep -q -E '^(done|skipped)' && [ $i -lt 720 ]; do sleep 5; i=$((i + 1)); done
@@ -719,6 +736,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     for d in /sys/class/devfreq/*; do [ -e $d ] || continue
       echo "devfreq $(basename $d): $(cat $d/governor) min $(cat $d/min_freq) max $(cat $d/max_freq) now $(cat $d/cur_freq); speeds: $(cat $d/available_frequencies)"; done
     dumpsys android.hardware.power.IPower/default 2>&1 | head -60 | sed 's/^/  /'
+    echo; compositor
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
@@ -788,7 +806,7 @@ sudo grep -q 'gbos.target=qemu' $SV/etc/init/gbos-net.rc
 #    the outline-atomics check (unguarded.sh: none), every symbol resolves against our vendor + the LLNDK
 #    (symcheck.py), our own libdrm and libui included. Mesa reads buffer layouts through libui's
 #    GraphicBufferMapper, i.e. our minigbm mapper, as on their krane. Only GLES: Vulkan stays SwiftShader (pastel),
-#    the compositor stays on GLES (skiaglthreaded, as theirs), drm_hwcomposer stays on the client backend.
+#    the compositor stays on GLES (skiaglthreaded, as theirs); drm_hwcomposer's backend: step 6.
 #    Selected by the Duet's command line (kernel/cmdline-duet.txt: androidboot.hardwareegl=mesa -> ro.hardware.egl,
 #    step 1). Boot 5 (Dec 6) had a per-boot selector with a CPU fallback and a watchdog; the GPU worked ("much
 #    smoother"), so they were removed: the Duet always draws with the Mali. QEMU has no Mali and keeps ANGLE on

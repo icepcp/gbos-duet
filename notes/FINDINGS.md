@@ -1744,3 +1744,12 @@ fb idle-state path).
   The HAL runs as root (its rc), so ownership doesn't matter. For the enforcing pass: a denied write puts the loop
   (and the log flood) back, so zero `hal_power_default` denials is part of that checklist, and the QEMU stand-ins
   in `/dev` (labelled `device`) need a label then.
+- **The rebuilt boot 14 image** (early power HAL block in info.txt), cold under QEMU: boot completed at 27 minutes;
+  5 minutes later info.txt had "Power HAL at 1900 s: [running], exits: 0, config [powerhint-qemu.json], failed node
+  writes so far: 0", the five nodes MISSING (QEMU has none; on the Duet they hold the values) and no devfreq devices.
+- **The HAL's denials (permissive, so allowed; for the enforcing pass):** the QEMU stand-ins (`device` label, QEMU
+  only); `find` on `android.hardware.thermal.IThermal/default` plus binder `call`/`transfer` to
+  `hal_thermal_default` (libperfmgr subscribes to thermal status); `find` on `android.frameworks.stats.IStats/default`
+  (`fwk_stats_service`, its atom reporting). Enforcing needs the thermal pair (a binder_call both ways: the thermal
+  HAL calls back) and either the stats pair or a dontaudit.
+

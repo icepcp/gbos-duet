@@ -400,6 +400,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   - Look at `lost` in the first `gbos-audit` line (boot 12: check it).
   - Zero `hal_power_default` denials: libperfmgr retries a denied write every 500 ms forever, flooding the logs
     (notes/FINDINGS.md, "The retry loop, stressed"). Under enforcing QEMU, label the stand-ins in `/dev/gbos-power`.
+    Seen under QEMU (Dec 8): the thermal HAL's service and binder calls both ways, and `fwk_stats_service`.
   - The permissive kpart (`kern-a-permissive.bin`) is the way back.
 - [x] Bluetooth HAL: started only once gbos-bt.sh has a working controller (boot 12 image), so it can't spin a core
   or block binder calls when there's none. Our scripts and the two mica HALs still run as `su`:
@@ -417,7 +418,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   the kernel with sdhci-pci and Terminus 16x32, Android's console pinned to 8x16. Warm QEMU check: Task Manager
   opens for user 10 without "Failed to bind". The battery page's crash needs the Duet's logs.
 - [ ] **Boot 14 image (Dec 8; built, not sent: after 13b's logs):** `build/out/archive/gbos-duet-usb-20261208-boot14.img.zst`,
-  sha256 `5dbcb9dc…fdb080646`, sources at `6e9aa82` (vendor.sh unchanged since), briefing
+  sha256 `bb281904…12c45b11` (rebuilt Dec 8 for the early power HAL block in info.txt, sources at `b6456b6`), briefing
   `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). Contents: 13b plus the libperfmgr
   power HAL and the formattable `/data`. Still permissive: enforcing waits for 13b's denials (the 13b briefing had
   promised it for 14; the 14 briefing says it moved). QEMU, alone: cold boot 25.8 min, no crashes, the hints move the
@@ -438,6 +439,13 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      status bar is 42 px wide in panel orientation, AddFB2 refused it, and drm_hwcomposer's contiguous client range
      then sent the launcher to the GPU too (their measurement: 91% of the pixel work while scrolling the home
      screen). Our kernel has their sbs-battery fix (patches/0003) but not this one.
+     Dec 8, for boot 15 (not built yet: boot 14 goes first): the patch is `kernel/patches/0006` (applies to our
+     6.12.97 unchanged); vendor.sh step 6 sets `vendor.hwc.backend_override=generic` and
+     `vendor.hwc.drm.scale_with_gpu=true` (our Cuttlefish drm_hwcomposer has both: checked its strings). Next: a
+     QEMU boot with the generic backend (virtio-gpu has only primary and cursor planes, so it checks the backend
+     runs, not the gain), an info.txt block with SurfaceFlinger's per-layer composition (DEVICE = on a plane,
+     CLIENT = GPU) and drm_hwcomposer's frame counters, then the kernel build. Once the tree has moved on, an
+     installer for a validated boot 14 needs the tree back at `b6456b6` first (its guard and KERN-A come from it).
   4. Hardware video decoding (COMPAT #35): a large job.
   A real thermal HAL and SVS save heat and power, not time: after those.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
