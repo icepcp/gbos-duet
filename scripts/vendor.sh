@@ -119,6 +119,20 @@ sudo cp -a $MV/etc/init/vpd-executor.rc $SV/etc/init/
 #    ctl.interface_start with "Could not get process context" even when permissive. Run it as su until there's real policy.
 sedl '/^service /a\    seclabel u:r:su:s0' $SV/etc/init/vpd-executor.rc
 
+# 5b. Googlebook's serviceability service (COMPAT #29). Tips and Task Manager bind
+#    vendor.google.desktop.serviceability.VendorServiceabilityService and crash when it isn't there (boot 8: "Failed to
+#    bind to ..."; the user, Dec 8: Tips and Task Manager still crash). It's a mica vendor priv-app: Java only (261 KB,
+#    no native code), requests no permissions, runs as system (sharedUserId android.uid.system), and reads /sys and
+#    /proc for CPU, storage, battery, thermal and wireless details (`dev_config Audio soundcard` too; it handles that
+#    binary's absence). Mica signs it with its platform key, so it's re-signed with ours (as graft.sh does for the
+#    system side), or its system uid wouldn't match the framework's. Not its oat/ (cortex-a55 code: ART compiles it).
+#    On mica it runs in a domain of its own (vendor_seapp_contexts: serviceability); here it's system_app.
+d=$SV/priv-app/vendor.google.desktop.serviceability; a=vendor.google.desktop.serviceability.apk; t=$(mktemp -d)
+apksigner sign --key $HOME/gbos-duet/keys/platform.pk8 --cert $HOME/gbos-duet/keys/platform.x509.pem \
+  --in $MV/priv-app/vendor.google.desktop.serviceability/$a --out $t/$a
+sudo mkdir -p $d; sudo install -m 644 -o root -g root $t/$a $d/$a; rm -rf $t
+sudo setfattr -n security.selinux -v u:object_r:vendor_app_file:s0 $SV/priv-app $d $d/$a
+
 # 6. Display: drm_hwcomposer (Cuttlefish's com.android.hardware.graphics.composer vendor APEX, armv8-a/cortex-a53,
 #    LSE only behind the outline-atomics guard) replaces ranchu HWC3, which refuses any DRM driver but virtio_gpu
 #    ("Ranchu HWComposer is only expected to be used with virtio_gpu"). drm_hwcomposer is plain KMS, so the same

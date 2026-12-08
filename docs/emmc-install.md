@@ -1,6 +1,8 @@
 # Installing Googlebook on the Duet's eMMC (design, Dec 7; COMPAT #9)
 
-Status: **design, approved in principle by the user (Dec 7)**. Nothing built yet. This replaces ChromeOS on the
+Status: **design approved by the user (Dec 7); prototype under way (Dec 8)**: the installer's initramfs and stick
+image builder exist (`scripts/build_installer.sh`, `installer/init`, `tools/gbos-keys.c`), untested. Next: the QEMU
+test below. This replaces ChromeOS on the
 Duet's built-in storage (eMMC: 116 GiB, `mmcblk0`, "DV6DAB" on the user's krane sku176). The firmware is never
 touched, so a ChromeOS recovery stick always brings ChromeOS back.
 
@@ -46,6 +48,37 @@ Bluetooth does).
   - The payload's kernel partition gets a non-kernel type (or priority 0), so depthcharge can never pick it.
 - **GBOS-INSTALL:** exFAT, Microsoft basic-data type, so Windows opens it. It holds a README and copied logs.
 
+## What's built (Dec 8)
+
+- **Tools, all static and ARMv8.0-clean** (`isa_realhits.sh`: 0; the builder refuses otherwise): Ubuntu's
+  `busybox-static` 1.30.1; `cgpt` from vboot_reference's R99 branch, the version of Ubuntu's package, pinned by commit
+  (`sources.sh tools`); `gbos-keys` (`tools/gbos-keys.c`), which waits for one key and prints `up`, `down`, `power`
+  or `power-long` (held 2 s): volume keys and power, or a USB keyboard's arrows and Enter.
+- **`installer/init`**, PID 1:
+  - finds its own partitions by label (`cgpt find -l`), waiting up to 60 s for USB;
+  - accepts as target only `mmcblk0`, non-removable, type MMC, at least 32 GiB;
+  - checks the payload against `payload.txt` before writing, and reads every partition back from the eMMC and
+    compares;
+  - logs to `install-log.txt` on GBOS-INSTALL.
+  No devtmpfs in GKI: `/dev/console` and `/dev/null` are in the cpio, and `mdev -s` adds the rest.
+- **`scripts/build_installer.sh`** makes `build/out/gbos-duet-installer.img[.zst]` from the live image. Layout:
+  1 KERN-A (the installer, 32 MiB), 2 PAYLOAD-KERN, 3 PAYLOAD-PERM, 4 PAYLOAD-VBMETA, 5 PAYLOAD-SUPER, 6 PAYLOAD-META,
+  7 PAYLOAD-DATA, 8 PAYLOAD-LOGS, 9 GBOS-INSTALL (exFAT, 256 MiB). About 9.7 GiB, so a 16 GB stick.
+  - Payload partitions have the ChromeOS "reserved" type: depthcharge never boots them, and Windows leaves them
+    alone.
+  - Each payload is a whole number of MiB (the installer copies MiB blocks).
+  - metadata and gbos_logs are made fresh with the eMMC's own filesystem UUIDs.
+  - userdata gets only an 8 MiB ext4 at its start. Android needs an ext4 superblock there to format it on first boot
+    (all zeros: a reboot loop, `build_usb.sh`). Whether a small one is enough is a QEMU test item.
+  - The installer's command line: `console=tty0 loglevel=4 gbos.installer=1`.
+  - The console font: Terminus 16×32, which fbcon picks by itself on this panel once the kernel has it
+    (`kernel/duet.config`). Android's command line pins 8×16 (`fbcon=font:VGA8x16`, `kernel/cmdline-duet.txt`).
+- **The eMMC table** (`layout()` in `installer/init`, checked on a 40 GiB file with `sgdisk -v`): as below, plus
+  a protective MBR (`cgpt boot -p`), without which Linux ignores a GPT. super's metadata says 7 GiB (the live
+  image's); the partition is 12. Whether liblp accepts the larger partition is another QEMU test item.
+- **Permissive mode** gives KERN-B (the permissive kernel) one try at priority 15, with KERN-A lowered to 10. After
+  that one boot, depthcharge falls back to KERN-A. Install and Update put the priorities back.
+
 ## The eMMC layout
 
 Chosen once: changing it later would cost the user's data.
@@ -77,7 +110,9 @@ separate step, with the kukui port's suspend fixes.
 ## Testing before the user wipes anything (QEMU)
 
 1. Enable `MMC_SDHCI_PCI` in our kernel (QEMU's `sdhci-pci`; the Duet has no PCI, so nothing binds there). A
-   blank QEMU `sd-card` then appears as `mmcblk0`.
+   blank QEMU `sd-card` then appears as `mmcblk0`. Done in `kernel/duet.config` (Dec 8; the config step keeps it),
+   not yet built. QEMU wants SD card sizes that are a power of 2: a 32 GiB card, with `gbos.install.test=1`
+   (accepts an SD card, 16 GiB minimum).
 2. Boot the installer stick's image under QEMU, with our kernel and the blank target. A test mode on the kernel
    command line picks the menu actions without emulating keys. Install.
 3. Boot Android from the target with **both** disks attached and the target's KERN-A GUID. Check that

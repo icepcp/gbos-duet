@@ -4,7 +4,8 @@
 # reboot `scripts/sources.sh mount` (or `all`) just re-creates the loop mounts.
 #   deps    apt packages for the whole pipeline incl. kernel build + ChromeOS signing (Ubuntu 22.04, arm64 host)
 #   fetch   download into dl/ and verify the pinned checksums (~10.7 GB of zips, plus the Duet Wi-Fi firmware)
-#   tools   build secilc 3.10 into build/host/selinux (sepolicy.sh compiles the SELinux policy with it)
+#   tools   build secilc 3.10 into build/host/selinux (sepolicy.sh compiles the SELinux policy with it), and a static
+#           cgpt into build/host/vboot (the eMMC installer's initramfs; docs/emmc-install.md)
 #   unpack  mica.raw, super partitions, emulator ramdisk.cpio, Cuttlefish vendor + Vulkan/runtime APEX payloads
 #   mount   /mnt/gb/*, /mnt/emu/*, /mnt/emu/rt, /mnt/cf/{vendor,vk}
 set -euo pipefail
@@ -16,7 +17,8 @@ deps() {
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm zipalign qemu-utils android-sdk-libsparse-utils \
     adb apksigner openjdk-17-jre-headless socat gdisk cpio attr xxd erofs-utils lz4 python3-pil binutils unzip zip e2fsprogs \
     build-essential clang lld llvm bc flex bison libssl-dev libelf-dev u-boot-tools device-tree-compiler \
-    vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev selinux-utils python3-setools   # + rustc/bindgen: scripts/kernel.sh toolchain
+    vboot-kernel-utils cgpt zstd dosfstools libclang-14-dev selinux-utils python3-setools \
+    busybox-static uuid-dev git   # + rustc/bindgen: scripts/kernel.sh toolchain. busybox-static, uuid-dev: the eMMC installer
   [ -s ~/.android/adbkey.pub ] || { mkdir -p ~/.android; adb start-server; adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; }
 }
 
@@ -76,6 +78,22 @@ tools() { # secilc 3.10, linked statically against libsepol 3.10 (its own Makefi
   mkdir -p $T/inc; cp -r $T/libsepol-3.10/include/sepol $T/inc/; cp -r $T/libsepol-3.10/cil/include/cil $T/inc/sepol/
   gcc -O2 -I$T/inc -o $T/secilc $T/secilc-3.10/secilc.c $T/libsepol-3.10/src/libsepol.a   # <sepol/cil/cil.h>
   echo "built $T/secilc"
+  cgpt_static
+}
+
+# cgpt for the eMMC installer's initramfs (docs/emmc-install.md): static, from vboot_reference's R99 branch (the
+# version of Ubuntu's cgpt package), pinned by commit (googlesource's tarballs aren't byte-stable). Only cgpt is built;
+# -Werror is off for OpenSSL 3's deprecation warnings in the host library it compiles along. ARMv8.0-clean
+# (isa_realhits.sh: 0), as is Ubuntu's static busybox.
+VBOOT_COMMIT=283db281e27e89adabf40fbd8dabd4f489f083f4
+cgpt_static() {
+  local T=$ROOT/build/host/vboot
+  if [ -x $T/build/cgpt/cgpt ]; then echo "ok $T/build/cgpt/cgpt"; return; fi
+  rm -rf $T; git clone -q --branch release-R99-14469.B https://chromium.googlesource.com/chromiumos/platform/vboot_reference $T
+  [ "$(git -C $T rev-parse HEAD)" = $VBOOT_COMMIT ] || { echo "vboot_reference: not commit $VBOOT_COMMIT" >&2; exit 1; }
+  make -s -C $T -j"$(nproc)" STATIC=1 USE_FLASHROM=0 WERROR= cgpt >/dev/null
+  file $T/build/cgpt/cgpt | grep -q 'statically linked' || { echo "cgpt: not static" >&2; exit 1; }
+  echo "built $T/build/cgpt/cgpt"
 }
 
 unpack() {

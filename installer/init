@@ -1,0 +1,139 @@
+#!/bin/sh
+# gbos-duet eMMC installer: /init of the installer stick's initramfs (scripts/build_installer.sh, docs/emmc-install.md).
+# Runs as PID 1 with busybox (static), cgpt (static, vboot_reference R99) and gbos-keys (tools/gbos-keys.c) only.
+# Menu: volume up/down move, power selects; Install asks for a 2-second power press. A USB keyboard's arrows and Enter
+# work too. Test mode (QEMU): gbos.install=<install|update|logs|permissive> on the command line runs that action
+# without keys or confirmation, then powers off; gbos.install.test=1 also accepts an SD card (QEMU's sd-card) as the
+# target. Everything it does is logged to install-log.txt on the stick's GBOS-INSTALL partition.
+export PATH=/bin
+# No devtmpfs in this kernel (GKI): /dev is the initramfs's own, with console and null made at build time; mdev adds
+# the rest from /sys (block devices, input), and again whenever disks may have appeared.
+mount -t proc proc /proc; mount -t sysfs sysfs /sys
+mkdir -p /tmp /inst /emlogs; mdev -s
+exec 0</dev/console 1>/dev/console 2>&1
+
+# The eMMC's own IDs (never the live stick's: init builds /dev/block/by-name from the disk holding the booted KERN-A's
+# GUID, so the two must differ). Partition N is ${EP}N. Sizes in 512-byte sectors: docs/emmc-install.md.
+EMMC_DISK=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b4c01; EP=6b0d5c3e-0f4a-4e7b-9c21-7a6e1d2b4c1
+LINUX=0FC63DAF-8483-4772-8E79-3D69D8477DE4   # "Linux filesystem", as on the stick
+E=/dev/mmcblk0; LOG=/tmp/install-log.txt
+CMD=$(cat /proc/cmdline)
+arg() { for w in $CMD; do case $w in "$1="*) echo "${w#*=}"; return;; esac; done; }
+ACTION=$(arg gbos.install); TEST=$(arg gbos.install.test)
+
+say() { echo "$*"; echo "[$(cut -d' ' -f1 /proc/uptime)] $*" >> $LOG; }
+part() { cgpt find -l "$1" 2>/dev/null | head -1; }      # a payload partition on the installer stick, by label
+keys() { if [ -n "$ACTION" ]; then echo power-long; else gbos-keys "$@"; fi; }
+savelog() { [ -n "$(part GBOS-INSTALL)" ] || return; mountpoint -q /inst || mount -t exfat "$(part GBOS-INSTALL)" /inst || return
+  cat $LOG >> /inst/install-log.txt; : > $LOG; sync; }
+halt_here() { savelog; umount /inst 2>/dev/null; sync
+  if [ -n "$ACTION" ]; then poweroff -f; fi
+  echo; echo "Press power to restart."; while [ "$(keys)" != power ]; do :; done; reboot -f; }
+
+# --- the target: the Duet's built-in eMMC, never a USB disk ------------------------------------------------------
+target() {
+  t=/sys/block/mmcblk0
+  [ -e $t ] || { echo "no built-in storage (mmcblk0) found"; return 1; }
+  [ "$(cat $t/removable)" = 0 ] || { echo "mmcblk0 is removable: not the built-in eMMC"; return 1; }
+  ty=$(cat $t/device/type 2>/dev/null); min=$((32 * 2097152))
+  [ "$TEST" = 1 ] && [ "$ty" = SD ] && min=$((16 * 2097152))
+  [ "$ty" = MMC ] || { [ "$TEST" = 1 ] && [ "$ty" = SD ]; } || { echo "mmcblk0 is '$ty', not MMC"; return 1; }
+  [ "$(cat $t/size)" -ge $min ] || { echo "mmcblk0 is too small: $(( $(cat $t/size) / 2097152 )) GiB"; return 1; }
+}
+# (cgpt prints GUIDs in upper case)
+ours() { [ "$(cgpt show -i 1 -u $E 2>/dev/null | tr a-f A-F)" = "$(echo ${EP}1 | tr a-f A-F)" ] &&
+  [ "$(cgpt show -i 7 -l $E 2>/dev/null)" = gbos_logs ]; }
+
+# --- the payload: partitions on this stick, with sizes and sha256 in GBOS-INSTALL/payload.txt -----------------------
+# Lines: <label> <bytes> <sha256>. Rufus doesn't read back what it wrote, so the payload is checked before any write.
+manifest() { savelog >/dev/null 2>&1; mountpoint -q /inst && cp /inst/payload.txt /tmp/payload.txt; [ -s /tmp/payload.txt ]; }
+size_of() { awk -v l=$1 '$1==l{print $2}' /tmp/payload.txt; }
+sum_of() { awk -v l=$1 '$1==l{print $3}' /tmp/payload.txt; }
+check() { for l in "$@"; do
+    say "checking $l on this stick ($(( $(size_of $l) / 1048576 )) MiB)"
+    [ "$(head -c $(size_of $l) "$(part $l)" | sha256sum | cut -d' ' -f1)" = "$(sum_of $l)" ] || { say "$l doesn't match: rewrite the stick"; return 1; }
+  done; }
+put() { # put <label> <eMMC partition>: write, then read back from the eMMC itself and compare
+  l=$1; d=${E}p$2; n=$(size_of $l)
+  say "writing $l to $d ($(( n / 1048576 )) MiB)"
+  dd if="$(part $l)" of=$d bs=1M count=$(( n / 1048576 )) conv=fsync 2>/dev/null || { say "write failed"; return 1; }
+  sync; echo 3 > /proc/sys/vm/drop_caches
+  [ "$(head -c $n $d | sha256sum | cut -d' ' -f1)" = "$(sum_of $l)" ] || { say "$d reads back wrong"; return 1; }
+}
+
+layout() { # the eMMC's partition table (docs/emmc-install.md): fixed sizes, userdata takes the rest
+  n=$(cat /sys/block/mmcblk0/size); s7=$(( (n - 34 - 4194304) / 2048 * 2048 ))
+  cgpt create $E && cgpt boot -p $E && cgpt edit -u $EMMC_DISK $E &&
+  cgpt add -i 1 -b 2048     -s 131072   -t kernel -l KERN-A    -u ${EP}1 $E &&
+  cgpt add -i 2 -b 133120   -s 131072   -t kernel -l KERN-B    -u ${EP}2 $E &&
+  cgpt add -i 3 -b 264192   -s 2048     -t $LINUX -l vbmeta    -u ${EP}3 $E &&
+  cgpt add -i 4 -b 266240   -s 25165824 -t $LINUX -l super     -u ${EP}4 $E &&
+  cgpt add -i 5 -b 25432064 -s 32768    -t $LINUX -l metadata  -u ${EP}5 $E &&
+  cgpt add -i 6 -b 25464832 -s $(( s7 - 25464832 )) -t $LINUX -l userdata -u ${EP}6 $E &&
+  cgpt add -i 7 -b $s7      -s 4194304  -t $LINUX -l gbos_logs -u ${EP}7 $E &&
+  cgpt add -i 1 -P 15 -T 15 -S 1 $E && cgpt add -i 2 -P 0 -T 0 -S 0 $E &&
+  blockdev --rereadpt $E && sleep 1 && mdev -s && [ -b ${E}p7 ]
+}
+
+# --- the actions ----------------------------------------------------------------------------------------------------
+do_install() {
+  target || return 1
+  echo; echo "This ERASES the built-in storage (ChromeOS and everything on it) and installs Googlebook."
+  echo "Hold the power button for 2 seconds to go ahead; any other key goes back."
+  [ "$(keys)" = power-long ] || { say "install: cancelled"; return 1; }
+  manifest || { say "no payload.txt on this stick"; return 1; }
+  check PAYLOAD-KERN PAYLOAD-PERM PAYLOAD-VBMETA PAYLOAD-SUPER PAYLOAD-META PAYLOAD-DATA PAYLOAD-LOGS || return 1
+  say "install: new partition table on $E"; layout || { say "partitioning failed"; return 1; }
+  put PAYLOAD-KERN 1 && put PAYLOAD-PERM 2 && put PAYLOAD-VBMETA 3 && put PAYLOAD-SUPER 4 && put PAYLOAD-META 5 &&
+    put PAYLOAD-DATA 6 && put PAYLOAD-LOGS 7 || return 1
+  say "install: done. Remove this stick and restart; at the developer screen choose 'Boot from internal disk'."
+}
+do_update() {
+  target || return 1; ours || { say "update: the eMMC doesn't have Googlebook's table: use Install"; return 1; }
+  manifest || { say "no payload.txt on this stick"; return 1; }
+  check PAYLOAD-KERN PAYLOAD-PERM PAYLOAD-VBMETA PAYLOAD-SUPER || return 1
+  put PAYLOAD-KERN 1 && put PAYLOAD-PERM 2 && put PAYLOAD-VBMETA 3 && put PAYLOAD-SUPER 4 || return 1
+  cgpt add -i 1 -P 15 -T 15 -S 1 $E && cgpt add -i 2 -P 0 -T 0 -S 0 $E
+  say "update: done, your data is kept. Remove this stick and restart."
+}
+do_logs() {
+  target || return 1; ours || { say "logs: the eMMC doesn't have Googlebook's table"; return 1; }
+  savelog; mountpoint -q /inst || { say "can't open this stick's GBOS-INSTALL partition"; return 1; }
+  mount -t ext4 -o ro ${E}p7 /emlogs || { say "can't open the eMMC's logs"; return 1; }
+  o=/inst/logs-$(date +%Y%m%d-%H%M%S); mkdir -p $o
+  for b in $(ls -d /emlogs/boot-* 2>/dev/null | tail -3); do cp -r $b $o/; done; cp /emlogs/*.txt $o/ 2>/dev/null
+  umount /emlogs; sync; say "logs: the newest 3 boots copied to $(basename $o) on this stick (GBOS-INSTALL)"
+}
+do_permissive() { # the next start only: KERN-B (the same kernel, SELinux logging only) gets one try, then KERN-A
+  target || return 1; ours || { say "permissive: the eMMC doesn't have Googlebook's table"; return 1; }
+  cgpt add -i 1 -P 10 $E && cgpt add -i 2 -P 15 -T 1 -S 0 $E || return 1
+  say "permissive: the next start of the eMMC uses SELinux permissive mode, once."
+}
+
+say "gbos-duet installer, $(uname -r)"
+i=0; while [ -z "$(part GBOS-INSTALL)" ] && [ $i -lt 60 ]; do sleep 1; mdev -s; i=$((i + 1)); done   # USB comes up late
+[ -n "$(part GBOS-INSTALL)" ] || say "this stick's partitions weren't found"
+if [ -n "$ACTION" ]; then
+  case $ACTION in install) do_install;; update) do_update;; logs) do_logs;; permissive) do_permissive;; esac
+  say "test mode: $ACTION exited $?"; halt_here
+fi
+
+set -- "Install Googlebook (erases the built-in storage)" "Update Googlebook (keeps your data)" \
+       "Copy the logs to this stick" "Start once with SELinux permissive" "Restart" "Power off"
+sel=1
+while :; do
+  printf '\033[2J\033[H'
+  echo "gbos-duet installer"; echo
+  if target >/tmp/t 2>&1; then echo "Built-in storage: $(( $(cat /sys/block/mmcblk0/size) / 2097152 )) GiB, $(ours && echo "Googlebook installed" || echo "no Googlebook")"
+  else echo "Built-in storage: $(cat /tmp/t)"; fi
+  echo; i=1; for m in "$@"; do [ $i = $sel ] && echo "  > $m" || echo "    $m"; i=$((i + 1)); done
+  echo; echo "Volume keys: move. Power: choose."
+  case $(keys) in
+    up) [ $sel -gt 1 ] && sel=$((sel - 1));;
+    down) [ $sel -lt $# ] && sel=$((sel + 1));;
+    power|power-long)
+      printf '\033[2J\033[H'
+      case $sel in 1) do_install;; 2) do_update;; 3) do_logs;; 4) do_permissive;; 5) savelog; reboot -f;; 6) savelog; poweroff -f;; esac
+      savelog; echo; echo "Press power to go back to the menu."; while [ "$(keys)" != power ]; do :; done;;
+  esac
+done
