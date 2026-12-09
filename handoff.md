@@ -429,7 +429,12 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   Duet"):** the user: "everything seems ok". The power HAL, the battery page and app compilation work; cool (41 °C
   average, never throttled); two background crashes from the freezer (COMPAT #29); no Bluetooth keyboard used.
   gbos-dexopt's property fix is in vendor.sh for the next image. **Boot 15's briefing sent Dec 9** (update command at `5309a1b`; it adds
-  the Bluetooth key-repeat check and an app-start impression); boot 16's goes after 15's logs. **Image (rebuilt Dec 9; sent Dec 9 after 13b's logs, update command at `59623bc`):** `build/out/archive/gbos-duet-usb-20261209-boot14.img.zst`,
+  the Bluetooth key-repeat check and an app-start impression); boot 16's goes after 15's logs.
+- [x] **Boot 15 (Duet, Dec 9 12:21 UTC, 6 minutes; logs `build/duet-logs/boot15-20261209-202851`; FINDINGS "Boot 15 on the
+  Duet"):** overlay planes work (8.8% of the pixel work off the GPU; no visual problems); Bluetooth aborted once on a
+  truncated LE report and the UART overran 5 times (new: watch in 16); Task Manager crashed in use (freezer race,
+  COMPAT #29). **Boot 16's briefing sent Dec 9** (update command at `6adcf80`). Next: the freezer fix, the per-layer
+  compositor probe, the eMMC install (the user: the stick is too slow to feel speed changes). **Image (rebuilt Dec 9; sent Dec 9 after 13b's logs, update command at `59623bc`):** `build/out/archive/gbos-duet-usb-20261209-boot14.img.zst`,
   sha256 `875f17b8…f58f1a463`, sources at `9ad7ec4` built with `GBOS_HWC=client` (the drm_hwcomposer client backend,
   as before; patch 0006 is in its kernel but does nothing without overlay planes), briefing
   `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). New on Dec 9: `android.hardware.usb.host`

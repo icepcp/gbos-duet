@@ -2148,3 +2148,63 @@ keep the serviceability service out of the cached state.
 
 **Thermal HAL line.** Still the emulator's fixed fakes (skin 30.1, battery 30.2); boot 16 replaces it.
 
+## Boot 15 on the Duet: overlay planes work, a small share; Bluetooth overruns are back (Dec 9)
+
+Logs: `build/duet-logs/boot15-20261209-202851` (git-ignored). The stick has boot 2 (boot 14, analysed) and boot 3, boot 15:
+12:21 UTC, about 6 minutes, the same kernel as 14 (#11 of Dec 8, which already had patch 0006). The user: "all looks fine.
+cant tell much difference due to the usb drive that im running off being slow". They opened Chrome, Task Manager,
+Calculator, Contacts, Calendar and a streaming app.
+
+**Overlay planes (COMPAT #2).**
+- Backend `generic`, `scale_with_gpu=true`.
+- No framebuffer refused. drm_hwcomposer: 9803 frames, 0 failed test commits, 0 failed commits, 15 flattened frames, 0
+  cursor-plane frames.
+- Pixel operations: TOTAL 59.5 G units, GPU 54.3 G, so the display controller did 8.8% ("composition efficiency"
+  0.0876). Boot 14 (client backend): GPU 100%.
+- SurfaceFlinger's layers at the 5-minute probe: 1 DEVICE, 6 CLIENT.
+- The kukui port's 91% GPU figure was measured on its launcher, with no desktop windows. Here the windows' rounded corners
+  and shadows (composed by SurfaceFlinger on the GPU) most likely keep the app layers CLIENT. Not checked: the probe
+  records only the counts. A later image's probe should record each layer's name, composition type and (from
+  SurfaceFlinger's dump) whether it has rounded corners, a shadow, or blur.
+- Verdict: works, no visual problems, a small gain. Kept in boot 16. `GBOS_HWC=client` stays as a build switch until
+  boot 16 shows whether the planes are behind the Bluetooth overruns below.
+
+**Bluetooth (COMPAT #5).**
+- gbos-bt's first try worked (4 of 4 boots with CPU 0's limit).
+- At about 85 s, `com.android.bluetooth` aborted:
+  - `packages/modules/Bluetooth/system/gd/packet/iterator.cc:134: ... assertion "NumBytesRemaining() > 0" failed`;
+  - in `LeAdvertisingReportRawView::GetResponses()` from `LeScanningManagerImpl::impl::handle_scan_results`;
+  - that is, an LE advertising report shorter than its own length fields say.
+- The stack restarted; "QCA setup on UART is completed" again at 103 s.
+- thermal.txt's UART column (overruns since the port's last open): none at 190 s, `oe:2` at 250 s, `oe:5` at 311 s.
+  13b (10 min) and 14 (2 h 38 min) showed none; 13 had one, with the keyboard connected.
+- The abort came before the counter's reset at the restart, so it can't be tied to a counted overrun. A truncated report
+  is what a lost byte looks like, though.
+- The UART's interrupt (irq 230) is on CPU 0, with CPU 0's 100 µs wake-up limit; 5083 interrupts so far.
+- Boot 15's only change was the overlay planes. More display work per frame (several layers configured per vblank) is a
+  candidate for longer interrupt-off stretches on CPU 0. Boot 16 has the planes, so its UART column tests the idea.
+- If the planes are the cause:
+  - move the UART interrupt to another CPU (with that CPU's wake-up limit);
+  - or give the UART DMA (MT8183's APDMA, `mediatek,mt6577-uart-dma`; check our device tree and kernel config).
+
+**Task Manager crashed in use (COMPAT #29).**
+- The freezer race of boot 14, now with the screen on. Task Manager opened at 20:25:21 local (12:25 UTC); the user then
+  opened Calculator, Contacts and Calendar.
+- At 20:26:32 the freezer froze the vendor serviceability service (adj 990). Task Manager's next `getCpuUsageInfo` got
+  `BR_FROZEN_REPLY`, ActivityManager killed the service ("Sync transaction while frozen"), and Task Manager (adj 900) died
+  on the `DeadObjectException`. `com.android.desktop.serviceability` was killed 3 s later, as in 14 ("excessive binder
+  traffic during cached"; the procfs-reader waits, which boot 16 ends).
+- Does a real Googlebook behave the same? mica's desktop-services.jar has a system_server `DesktopServiceabilityService`
+  (`IDesktopServiceabilityService`, keyboard events and process memory), but nothing in mica binds the vendor app's
+  service. So it is cached and frozen there too.
+- services.jar has the freezer's installer exemption (`freeze_exempt_inst_pkg`, `updateFreezerExemptInstPkg`) and a newer
+  `mFocusFreezeExemptUids`. The vendor app requests no permissions, and it was frozen even though it runs as uid 1000, so
+  whatever check applies doesn't cover it.
+- Fix options: find a per-process exemption that we can grant, or turn the freezer off globally (`cached_apps_freezer`,
+  Developer options › "Suspend execution for cached apps"), which lets every cached app run.
+
+**Power HAL:** running, 0 exits, 0 failed writes, the same 4 startup denials. At the 5-minute probe the touch boost was on
+(little 1716 MHz floor, big 1989 MHz, GPU 800 MHz).
+
+**cpu-thermal:** up to 61 °C.
+
