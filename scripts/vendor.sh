@@ -89,6 +89,20 @@ sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV
   echo '    <unavailable-feature name="android.software.vulkan.deqp.level" />'
   echo '</permissions>'; } | sudo tee $SV/etc/permissions/gbos-duet-hardware.xml >/dev/null
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/gbos-duet-hardware.xml
+#    And one the Duet has that the emulator doesn't declare: USB host (its USB-C port, the hub, sticks, keyboards).
+#    SystemServer starts Android's USB service only when usb.host or usb.accessory is declared, or on an emulator
+#    (ro.boot.qemu=1). Without it, getSystemService(UsbManager) is null, and Settings' battery page crashed on it
+#    (boot 12, COMPAT #29: the reverse-charging check calls UsbManager.getDeviceList()). QEMU starts the service
+#    regardless, so only `pm list features` can show this there. mica declares usb.accessory too; the Duet has no
+#    USB gadget configured, so not that one.
+sudo tee $SV/etc/permissions/android.hardware.usb.host.xml >/dev/null <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gbos-duet (scripts/vendor.sh step 3b): the Duet is a USB host. -->
+<permissions>
+    <feature name="android.hardware.usb.host" />
+</permissions>
+XML
+sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.usb.host.xml
 
 # 4. adb over QEMU user-net: static IP on eth0 (emulator normally drives it via virtio-wifi).
 sudo tee $SV/bin/gbos-net.sh >/dev/null <<'EOF'
@@ -161,10 +175,13 @@ sudo rm -f $SV/etc/init/hwc3.rc $SV/etc/vintf/manifest/hwc3.xml
 #    kernel accepts framebuffers below 64x64 (kernel/patches/0006: the 42 px status bar). Until boot 14 this was the
 #    "client" backend (everything GPU-composed into one buffer on the primary plane, as ranchu's client mode).
 #    Under QEMU, virtio-gpu has a primary and a cursor plane only, so nearly everything stays client there.
-sudo tee -a $SV/build.prop >/dev/null <<'EOF'
-vendor.hwc.backend_override=generic
-vendor.hwc.drm.scale_with_gpu=true
-EOF
+#    GBOS_HWC=client builds the old way, for boot 14's image (one speed change per boot: 14 is the power HAL, 15 the
+#    planes). Remove the switch once boot 15's planes work on the Duet.
+case ${GBOS_HWC:-generic} in
+  generic) printf 'vendor.hwc.backend_override=generic\nvendor.hwc.drm.scale_with_gpu=true\n' | sudo tee -a $SV/build.prop >/dev/null;;
+  client) echo 'vendor.hwc.backend_override=client' | sudo tee -a $SV/build.prop >/dev/null;;
+  *) echo "GBOS_HWC must be generic or client" >&2; exit 1;;
+esac
 #    Rescue Party stays off (persist.sys.disable_rescue=true): the emulator's system_ext build.prop sets it.
 #    Without it, a crash loop (a HAL that keeps dying, say) would end in "reboot recovery" + wipe prompt, which on
 #    a Chromebook is just a reboot, and the logs that would show the crash would be lost. The kukui LineageOS
