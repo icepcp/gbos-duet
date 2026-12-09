@@ -2050,3 +2050,16 @@ capacity and state of health.
     "Not a data message".
 - In the image it takes the example's file name, which vendor_file_contexts already labels hal_thermal_default_exec,
   and the example APEX goes.
+
+**Boot 16's image in QEMU (Dec 9, cold boot, 26 minutes).**
+- The first build ran graft.sh without hybrid.sh. system_server then crashed at every start
+  (`ClassNotFoundException: DesktopDeviceStatePolicy$Provider`, named by mica's overlay, present only in mica's
+  jars). Rebuilt with hybrid.sh; rebuild.sh now refuses a staged system without mica's framework.
+- The rebuild booted with 0 system_server crashes.
+- Thermal: `vendor.thermal-hal` started by init, in `hal_thermal_default`, user nobody. thermalservice reported
+  "ThermalHAL AIDL 3 connected: yes", no readings (QEMU has no zones), and headroom thresholds all NaN (the example
+  HAL's fake ones are gone).
+- Task Manager (`am start` for user 10): servicemanager asked init to start the procfs reader, which runs in
+  `procfs_reader` as system and registered its lazy service with one client. 0 "Waited one second" lines (13b:
+  164). Task Manager listed the running apps with CPU %, a second number and memory, each with "End task".
+
