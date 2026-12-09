@@ -465,8 +465,8 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      user can feel. Anything touching system, system_ext or product changes the tag (and throws compiled code away).
   4. Hardware video decoding (COMPAT #35): a large job.
 - [ ] **Boot 16 (after 15), batched:** mica's procfs reader for Task Manager (COMPAT #29; system_ext, so it changes the
-  tag: check its ISA with `isa_realhits.sh`/`unguarded.sh` first, then that its Rust dylibs are the same files
-  hybrid.sh ships for `libdesktop_power_jni` (`symcheck.py`), then the VINTF fragment and a domain taken from mica's
+  tag. Checked Dec 9: ISA clean, and every symbol resolves against our staged system's Rust dylibs (FINDINGS, "Boot
+  13b on the Duet"). Left: the files, the VINTF fragment and a domain taken from mica's
   system_ext CIL: init won't start a service without a domain transition, even permissive); the colour mode set to
   Natural (the per-frame SurfaceFlinger line; not in 15, whose briefing asks about colours); gbos-bt's retry ladder
   pruned to try 1 (QEMU can't run gbos-bt: `sh -n` the staged script, leave try 1's path alone).

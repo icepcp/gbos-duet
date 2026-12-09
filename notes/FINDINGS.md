@@ -1976,3 +1976,14 @@ manager in the first 15 minutes, then the apps again after the compilation.
 - `system_app` (Task Manager) reading `proc_stat`, and its `IProcfsReader` lookup;
 - the first boot's writes to `/data` by `secure_element` and a `priv_app` (`system_data_file`);
 - `platform_app` searching `system_data_file` (AOSP's `bug=b/306090533`).
+
+**The procfs reader can run on the Duet (static checks, Dec 9).**
+- `isa_realhits.sh`: 0 unguarded LSE or RCpc instructions in the binary or in `libprocfs_reader.dylib.so`.
+- `symcheck.py` against our staged system (the emulator's Rust runtime dylibs, which aren't byte-identical to
+  mica's), plus mica's two procfs libraries and bionic from the runtime APEX: every symbol resolves. The two builds
+  use compatible Rust crates, as `libdesktop_power_jni` already shows.
+- For boot 16, the files are:
+  - `system_ext/bin/com.google.android.desktop.procfs-reader`, plus `procfs-reader.rc`;
+  - `system_ext/lib64/libprocfs_reader.dylib.so`;
+  - `libprocfs_reader_aidl.dylib.so`, from mica's system/lib64.
+- Plus the VINTF fragment and the domain from mica's system_ext CIL.
