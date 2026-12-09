@@ -2075,3 +2075,76 @@ capacity and state of health.
   launch showed the values at once. `screencap` returns black for Diagnostics, so the screenshots came from QEMU's
   monitor (`screendump` on `build/out/mon.sock`). `uiautomator dump` was killed.
 
+## Boot 14 on the Duet: the power manager, the battery page and app compilation work (Dec 9)
+
+Logs: `build/duet-logs/boot14-20261209-194932` (git-ignored). The stick's log partition holds two sessions: boot 1
+(08:33 UTC, 13b's 9 minutes, already analysed) and boot 2, boot 14: kernel #11 of Dec 8 10:10, 09:09 to 11:47 UTC
+(2 h 38 min). Logcat switches from UTC to local time (+8) at 09:11; the times below are UTC. The user: "everything seems
+ok on my end".
+
+**The session.** About 10 minutes of use (Settings, Chrome, the battery page, sound settings, Diagnostics, Tips, Task
+Manager). Then `power_screen_state` went to off at 09:19:40 and back on at 11:44:48, with the Duet charging (test 3 of the
+briefing). Then 3 minutes: Chrome, Settings, charging optimisation, Dell's SupportAssist app, and the restart.
+
+**The power HAL (libperfmgr, COMPAT #13).**
+- It ran the whole session: 0 exits, 0 failed node writes.
+- The 5-minute probe found all five nodes. At the end they sat at their idle values: little and big floors 793 MHz, big
+  ceiling 1989 MHz, GPU 300–800 MHz.
+- Hints received: INTERACTION 1196 (218 s in all), LAUNCH 32 (108 s), EXPENSIVE_RENDERING 389 (455 s), LOW_POWER 0.
+- 4 SELinux denials, all at its start: a `find` for `android.frameworks.stats.IStats/default` (`fwk_stats_service`), a
+  `find` for the thermal HAL's service, and binder `call` and `transfer` to `hal_thermal_default`. These are the same as
+  under QEMU (Dec 8); enforcing needs rules for them.
+
+**Heat.** thermal.txt has 157 one-minute samples. cpu-thermal averaged 41.3 °C and peaked at 71 °C; 4 minutes were at or
+above the 68 °C passive trip. No cooling device ever left 0. Most of the session was screen-off charging, so this says
+little about heat under load. It does show the touch boosts don't heat an idle Duet. (13b's 10 minutes: average 58 °C,
+peak 80 °C, one throttled minute, during a first boot's setup work.)
+
+**Settings › Battery (COMPAT #29): works.**
+- UsbService started; this was 14's fix, the `android.hardware.usb.host` feature.
+- Settings opened `PowerUsageSummary` twice, `PowerUsageAdvanced` (the battery usage page) once, and the USB details page.
+  0 Settings crashes.
+- The only USB noise: `UsbDeviceManager: java.util.NoSuchElementException` at startup (no USB gadget HAL; we declare host
+  only), and Settings' search indexer failing to build the USB details fragment's controllers (warnings).
+
+**App compilation (COMPAT #34): runs.**
+- `gbos-dexopt` logged "running since 1249 s" at 09:30:06. ArtService dexopted 189 packages (`reason=bg-dexopt`), then a
+  supplementary pass of 0. "done in 105 s" at 09:31:51. That run made 27 compilations.
+- At 09:52:38, with the screen off and the Duet charging, Android's own background job started: 189 packages, then a
+  supplementary pass of 14, ending about 10:09. It made 61 compilations.
+- In all: 89 `PERFORMED`, 384 `SKIPPED` results.
+- info.txt at 3655 s: 58 apps at `speed-profile`, 140 at `verify`, 11 `run-from-apk`, 6 unknown.
+- **Probe bug:** info.txt's compilation line still said "running since 1249 s". The script's `log()` also ran
+  `setprop vendor.gbos.dexopt "$*"`, and the "done" line carried `bg-dexopt-job`'s whole output ("Job running... To
+  cancel it, run 'pm bg-dexopt-job --cancel'. in a separate shell. Job finished. See logs for details"). That is over the
+  91-byte property limit, so setprop failed and the property kept its last value. The probe then waited its full 60
+  minutes. vendor.sh now logs the whole output to logcat and stores "done in N s: Job finished" (the outcome, cut to 91
+  bytes). This goes in the next image built; boots 15 and 16 still have the old script (read logcat's `gbos-dexopt` lines).
+- **Effect on app starts: not measured.** Few apps were opened after the compile. Settings' first open (cold) took 5.1 s
+  at 09:11 and 3.9 s at 11:45; Chrome's took 2.1 s at 11:45 (its first-run screen, 2.1 s, at 09:11, isn't comparable).
+  One sample each, so a later probe should time a fixed set of app starts.
+
+**Two background crashes (COMPAT #29).** Task Manager at 09:53:09 and Diagnostics at 11:00:21, both with the screen
+off and the app left open. The sequence, the same both times:
+1. ActivityManager's cached-app freezer froze `vendor.google.desktop.serviceability` (adj 900, user 10).
+2. In the same pass it tried to freeze the app too. Task Manager's freeze was rescheduled ("outstanding txns").
+3. The app's once-a-second `ServiceabilityManager.fetchCpuUsageInfo` call reached the frozen service: `BR_FROZEN_REPLY`.
+4. ActivityManager killed the service: "binder error: kill … Sync transaction while frozen".
+5. The app's coroutine let the `DeadObjectException` through as a `RuntimeException`, and the app crashed.
+
+`com.android.desktop.serviceability` was killed 7 s later as well ("excessive binder traffic during cached"). It kept
+asking servicemanager for the procfs reader every second; boot 16 ships the reader.
+
+Neither crash was visible: the user wasn't using either app. mica's images set nothing about the freezer, so a real
+Googlebook most likely behaves the same; it is the apps' bug. Low priority. A workaround, if it ever matters, is to
+keep the serviceability service out of the cached state.
+
+**Bluetooth (COMPAT #5).**
+- gbos-bt's first try worked at 3000000 baud, with hci0 configured after 1 s and the HAL started. That makes 3 of 3
+  boots with CPU 0's 100 µs wake-up limit.
+- No HID host or HOGP connection appears in the log, so no Bluetooth keyboard was used and the key-repeat question
+  stays open.
+- The HID host service followed the screen: suspend state 2 at screen off, 0 at screen on.
+
+**Thermal HAL line.** Still the emulator's fixed fakes (skin 30.1, battery 30.2); boot 16 replaces it.
+

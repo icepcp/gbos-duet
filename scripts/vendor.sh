@@ -528,12 +528,16 @@ for f in gbos-btaddr gbos-bt.sh; do sudo setfattr -n security.selinux -v u:objec
 sudo tee $SV/bin/gbos-dexopt.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet: compile the built-in apps once after boot (scripts/vendor.sh; COMPAT #34)
-log() { /system/bin/log -t gbos-dexopt -p i "$*"; setprop vendor.gbos.dexopt "$*"; }
+# A property value holds at most 91 bytes: a longer one makes setprop fail and leaves the old value (boot 14's info.txt
+# said "running" an hour after a 105 s job), so the property gets a shortened copy; logcat gets the whole line.
+log() { /system/bin/log -t gbos-dexopt -p i "$*"; setprop vendor.gbos.dexopt "$(printf '%s' "$*" | cut -c1-91)"; }
 if ! tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q 'google,krane'; then log "skipped: not a Duet"; exit 0; fi
 sleep 1200
 t0=$(cut -d. -f1 /proc/uptime); log "running since ${t0} s"
-r=$(cmd package bg-dexopt-job 2>&1 | tr '\n' ' ' | cut -c1-200)
-log "done in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: ${r:-no output}"
+out=$(cmd package bg-dexopt-job 2>&1 | tr '\n' ' ' | cut -c1-300)
+/system/bin/log -t gbos-dexopt -p i "output: ${out:-none}"
+r=$(printf '%s' "$out" | grep -o -E 'Job (finished|cancelled|canceled|failed|aborted)[^.]*' | tail -1)
+log "done in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: ${r:-$(printf '%s' "${out:-no output}" | cut -c1-60)}"
 EOF
 sudo chmod 755 $SV/bin/gbos-dexopt.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-dexopt.sh
