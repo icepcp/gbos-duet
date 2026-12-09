@@ -551,8 +551,13 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   2.5 s one starts it). Every driver the installer needs is built in. The first start after an install has a long
   black screen (format + first boot): the install briefing must say up to 15 minutes, don't power off.
   Build the installer in the same build as the validated live image, at its commit: its fstab guard reads the
-  current stage, and its KERN-A comes from the current kernel tree. Next: build the installer from the live image the
-  user has validated (14 or later) and send it with a briefing; booting with the live stick attached too is untested.
+  current stage, and its KERN-A comes from the current kernel tree. **Dec 10: built from boot 16** (validated by the
+  user), `build/out/archive/gbos-duet-installer-20261210-boot16.img.zst`, sha256 `ea5db4ee…e449`, payload hashes equal
+  to boot 16's partitions; the two-disk boots pass under QEMU both ways; `dev_boot_usb` is in the SPI flash (FINDINGS,
+  "Two disks"). Briefing `build/out/briefing-emmc16.md` (no repo command in it). After the install: the user's logs
+  come through the installer's Copy logs onto its exFAT partition (Windows); compare Chrome's and Settings' cold starts
+  after the compile with the stick's (2.02 s, 3.88 s, boot 14). The next live image (boot 17) builds from the current
+  tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement

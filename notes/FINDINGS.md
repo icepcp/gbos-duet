@@ -2280,3 +2280,36 @@ the stick is too slow to feel changes).
 **Heat:** cpu-thermal 40–62 °C, no cooling device left 0.
 
 **0 app crashes, 0 ANRs.**
+
+## Two disks: an installed eMMC and a test stick, under QEMU (Dec 10)
+
+After the install, both the eMMC and any test stick carry `super`, `userdata`, `metadata` and `gbos_logs`, and every
+later test boot has both disks. Android must take every partition from the disk it booted, the one with KERN-A's GUID
+(`androidboot.boot_part_uuid`, filled in by depthcharge), whichever disk Linux finds first. `run_qemu.sh` now attaches
+a second disk behind a throwaway overlay (`DISK2=<image>`, `DISK2_BUS=sd|scsi`) and can boot the installed eMMC
+through one (`EMMC_OVERLAY=1`). Both tests used the eMMC image from the Dec 8 install test (`build/out/installer/emmc.img`,
+installed, booted and updated then; the installer's partition GUIDs are fixed, so a new install has the same ones) and
+boot 16's live image.
+
+1. **Test stick booted, installed eMMC inside** (`GUEST=usb WARM=1 DISK2=build/out/installer/emmc.img DISK2_BUS=sd`):
+   boot completed at 645 s. Every by-name link points at `sda`. `/metadata` is `sda4`; system's device-mapper table sits
+   on 8:3 (`sda3`), userdata's on 8:5 (`sda5`); the logs partition is the stick's. Nothing from `mmcblk0` is mounted (its
+   seven partitions are present), and vold lists no disks.
+2. **Installed eMMC booted (on the SD card, `mmcblk0` as on the Duet), boot 16 stick attached** (`GUEST=emmc
+   EMMC_OVERLAY=1 DISK2=build/out/gbos-duet-usb.img`, the stick on SCSI): `/data` and the logs mounted at 88 s. Every
+   by-name link points at `mmcblk0`; system's table on 179:4 (`mmcblk0p4`), userdata's on 179:6 (`mmcblk0p6`),
+   `/metadata` on `mmcblk0p5`, the logs on `mmcblk0p7`. Nothing from `sda` is mounted.
+
+Both pass. vold never touches the other disk: our vendor fstab's only `voldmanaged` line is the emulator's
+(`/devices/*/block/vdf`). So no "format this drive" offer for a stick left in. It also means USB drives most likely
+don't appear in Googlebook at all (COMPAT #17, untested): a later image needs a USB `voldmanaged` entry for that.
+
+**The other two gates before the install (Dec 10):**
+- **The installer packs boot 16 exactly.** `build/out/gbos-duet-usb.img` hashes the same as the decompressed boot 16
+  archive (`f9e9df27…`), and the installer's PAYLOAD-KERN, -VBMETA and -SUPER hash the same as that image's KERN-A,
+  vbmeta and super. Kernel #12 of Dec 9 09:59, as boot 16 ran. The installer's code is unchanged since its Dec 8 QEMU
+  tests (install, boot, update, logs, permissive, menu), so the install itself wasn't re-run under QEMU (55 minutes on
+  QEMU's SD card); on the Duet it checks every payload's sha256 before writing and reads every partition back.
+  `build/out/archive/gbos-duet-installer-20261210-boot16.img.zst`, sha256 `ea5db4ee…e449`.
+- **`dev_boot_usb` survives the wipe.** Boot 16's firmware log: depthcharge keeps vboot's nvdata in the SPI flash's
+  `RW_NVRAM` area ("FMAP: area RW_NVRAM found @ 554000", "Saving nvdata"), not on the eMMC.

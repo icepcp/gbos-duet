@@ -158,6 +158,11 @@ separate step, with the kukui port's suspend fixes.
    command line picks the menu actions without emulating keys. Install.
 3. Boot Android from the target with **both** disks attached and the target's KERN-A GUID. Check that
    `/dev/block/by-name` points at `mmcblk0`.
+   **Done Dec 10, both ways** (`run_qemu.sh` `DISK2=`; notes/FINDINGS.md, "Two disks"): the installed eMMC booted
+   with the boot 16 stick attached took every partition from `mmcblk0` (system's dm on 179:4, userdata's on 179:6,
+   `/metadata` on p5, the logs on p7; nothing from `sda` mounted), and the boot 16 stick booted with the installed
+   eMMC inside took every partition from `sda`, mounting nothing from `mmcblk0`. Android's vold has no USB entry in
+   our fstab, so it ignores the other disk too.
 4. Update mode over that install: the data stays.
 5. Copy logs: read the exFAT image on the host. (Android's FAT writes were lost in boots 5 and 6. This writer is
    different, but prove it.)
