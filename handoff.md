@@ -460,7 +460,19 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      commits, 0 refused framebuffers, UsbService and the power HAL up, 0 crashes); briefing `build/out/briefing-boot15.md` (fill in COMMIT; send after boot 14's
      logs). An installer for a validated boot 14 builds from `9ad7ec4` with `GBOS_HWC=client`; for boot 15, from
      the same tree without it (the switch goes once 15's planes work on the Duet).
+     Boot 15 stays as built (Dec 9): its vendor fingerprint tag equals 14's (`gfa5bcb5a`, `build/build1[45]b.log`), so
+     Android sees no update between them, the apps 14 compiles stay compiled, and the planes are the only change the
+     user can feel. Anything touching system, system_ext or product changes the tag (and throws compiled code away).
   4. Hardware video decoding (COMPAT #35): a large job.
+- [ ] **Boot 16 (after 15), batched:** mica's procfs reader for Task Manager (COMPAT #29; system_ext, so it changes the
+  tag: check its ISA with `isa_realhits.sh`/`unguarded.sh` first, then that its Rust dylibs are the same files
+  hybrid.sh ships for `libdesktop_power_jni` (`symcheck.py`), then the VINTF fragment and a domain taken from mica's
+  system_ext CIL: init won't start a service without a domain transition, even permissive); the colour mode set to
+  Natural (the per-frame SurfaceFlinger line; not in 15, whose briefing asks about colours); gbos-bt's retry ladder
+  pruned to try 1 (QEMU can't run gbos-bt: `sh -n` the staged script, leave try 1's path alone).
+- [ ] **SELinux enforcing pass, prepared while 14 and 15 run:** policy for boots 13 and 13b's remaining kinds (COMPAT
+  #12), checked under enforcing QEMU, where `Access denied finding property` names the `vendor_default_prop` reads.
+  A boot of its own later.
   A real thermal HAL and SVS save heat and power, not time: after those.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
   harm (boot 11: no crash). Under QEMU load, though, their service ANR'd in the network stack's process, which got
