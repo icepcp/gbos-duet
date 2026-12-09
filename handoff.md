@@ -473,7 +473,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   COMMIT; send after boot 15's logs). QEMU cold boot: 0 system_server crashes; the thermal HAL init-started in
   hal_thermal_default, AIDL 3 connected, no fake thresholds; opening Task Manager made init start the procfs reader
   (domain procfs_reader, 0 "Waited one second") and Task Manager listed the running apps with CPU and memory. Warm
-  save updated. It includes boot 15's planes: if 15's planes fail, rebuild with `GBOS_HWC=client`. It changes system_ext, so the fingerprint tag changes and apps compile again.
+  save updated. Warm boot with a planted battery and planted zones: Diagnostics showed 93 %, 5000 mAh and 80.1 °C on
+  screen. The only system-side change since boot 13's staged system is the procfs reader (git diff 3dfe2cf..: graft.sh;
+  the rest is vendor-side, already in 14 and 15). It includes boot 15's planes: if 15's planes fail, rebuild with `GBOS_HWC=client`. It changes system_ext, so the fingerprint tag changes and apps compile again.
   Left for a later image: the colour mode set to Natural (the per-frame SurfaceFlinger line; boot 15's briefing asks
   about colours first), and gbos-bt's retry ladder pruned to try 1 (`sh -n` the staged script; leave try 1 alone).
 - [ ] **SELinux enforcing pass, prepared while 14 and 15 run:** policy for boots 13 and 13b's remaining kinds (COMPAT

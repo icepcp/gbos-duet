@@ -2062,4 +2062,16 @@ capacity and state of health.
 - Task Manager (`am start` for user 10): servicemanager asked init to start the procfs reader, which runs in
   `procfs_reader` as system and registered its lazy service with one client. 0 "Waited one second" lines (13b:
   164). Task Manager listed the running apps with CPU %, a second number and memory, each with "End task".
+- On screen (warm boot, the same image): a fake `power_supply` tree was bind-mounted over `/sys/class/power_supply`
+  (a Battery-type `sbs-12-000b` with `state_of_health` 93, `charge_full_design` 5000000, cycle count 120, current
+  -500000, and a charger), then `ctl.restart vendor.health-default`. A fake `thermal_zone0..3` tree was bind-mounted
+  over `/sys/class/thermal`, then `start vendor.thermal-hal`: init's own instance of the image's binary, in
+  `hal_thermal_default`. thermalservice listed cpu-thermal 80.123 CPU, the board sensors as UNKNOWN, and the battery
+  zone as BATTERY. Diagnostics (user 10, Overview) showed "5000mAh battery", "Battery health 93 %", "Cycle count 120",
+  "Current -500mA" and, on its CPU card, "Temperature 80.1°C". So the serviceability path (design capacity) works with
+  the charger also present. "Current speed 0.00 GHz" is QEMU's (no cpufreq); the Duet has cpufreq.
+- QEMU-only noise: under TCG (load average ~50) each battery-property binder call took about 2 s. The first
+  Diagnostics process hit an input ANR while the card was still at zeros, and was killed and restarted. The next
+  launch showed the values at once. `screencap` returns black for Diagnostics, so the screenshots came from QEMU's
+  monitor (`screendump` on `build/out/mon.sock`). `uiautomator dump` was killed.
 
