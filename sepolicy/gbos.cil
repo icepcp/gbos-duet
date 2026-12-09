@@ -243,3 +243,42 @@
 (allow hal_power_default sysfs (dir (search read open getattr)))
 (allow hal_power_default sysfs (lnk_file (read getattr)))
 (allow hal_power_default vendor_configs_file (file (read getattr map open)))
+
+; --- mica's procfs reader (Task Manager's list of running apps; COMPAT #29) -----------------------------------------
+; Task Manager (system_app) gets the running apps from com.google.android.desktop.procfs_reader.IProcfsReader, a lazy
+; Rust service in mica's system_ext that reads /proc for it. graft.sh adds its files (boot 13b: 164 lookups, with
+; nothing to start). Types and rules are mica's own (its system_ext_sepolicy.cil, platform names versioned): init
+; starts a service only through a domain transition, even when permissive, and Task Manager must be able to call it
+; when enforcing. Labels: sepolicy/vendor_file_contexts and vendor_service_contexts.
+(type procfs_reader)
+(roletype object_r procfs_reader)
+(type procfs_reader_exec)
+(roletype object_r procfs_reader_exec)
+(type procfs_reader_service)
+(roletype object_r procfs_reader_service)
+(typeattributeset domain (procfs_reader))
+(typeattributeset coredomain (procfs_reader))
+(typeattributeset mlstrustedsubject (procfs_reader))
+(typeattributeset file_type (procfs_reader_exec))
+(typeattributeset exec_type (procfs_reader_exec))
+(typeattributeset system_file_type (procfs_reader_exec))
+(typeattributeset service_manager_type (procfs_reader_service))
+(allow init_202604 procfs_reader_exec (file (read getattr map execute open)))
+(allow init_202604 procfs_reader (process (transition)))
+(allow init_202604 procfs_reader (process (siginh rlimitinh)))
+(dontaudit init_202604 procfs_reader (process (noatsecure)))
+(allow procfs_reader procfs_reader_exec (file (read getattr map execute open entrypoint)))
+(typetransition init_202604 procfs_reader_exec process procfs_reader)
+(allow procfs_reader servicemanager_202604 (binder (call transfer)))
+(allow servicemanager_202604 procfs_reader (binder (call transfer)))
+(allow procfs_reader procfs_reader_service (service_manager (add find)))
+(allow system_app_202604 procfs_reader (binder (call)))
+(allow procfs_reader appdomain (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow procfs_reader appdomain (file (ioctl read getattr lock map open watch watch_reads)))
+(allow procfs_reader appdomain (lnk_file (ioctl read getattr lock map open watch watch_reads)))
+(allow procfs_reader system_server_202604 (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow procfs_reader system_server_202604 (file (ioctl read getattr lock map open watch watch_reads)))
+(allow procfs_reader system_server_202604 (lnk_file (ioctl read getattr lock map open watch watch_reads)))
+(allow procfs_reader proc_uid_io_stats_202604 (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow procfs_reader proc_uid_io_stats_202604 (file (ioctl read getattr lock map open watch watch_reads)))
+(allow procfs_reader proc_uid_io_stats_202604 (lnk_file (ioctl read getattr lock map open watch watch_reads)))

@@ -688,7 +688,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "adb: adbd [$(getprop init.svc.adbd)], USB config [$(getprop persist.sys.usb.config)], listen [$(getprop service.adb.listen_addrs)]"
     # CPU power and heat (COMPAT #13): the kernel's thermal zones (type, temperature, trip points as type:°C, governor),
     # its cooling devices (state/max), the CPU clusters (governor, range, number of speeds), and what the thermal HAL
-    # tells Android (the emulator's example HAL: its own numbers, not the Duet's). (`[ -e ]`: with none, as under QEMU,
+    # tells Android (from boot 16 on, tools/gbos-thermal.c: the zones themselves; before, the emulator's example HAL's
+    # fixed numbers). (`[ -e ]`: with none, as under QEMU,
     # the pattern stays unexpanded; boot 12 printed one empty entry there)
     echo "Thermal zones: $(for d in /sys/class/thermal/thermal_zone*; do [ -e $d ] || continue; printf '%s %s°C [' "$(cat $d/type)" $(( ($(cat $d/temp) + 500) / 1000 ))
       for t in $d/trip_point_*_temp; do [ -e "$t" ] && printf '%s:%s ' "$(cat ${t%_temp}_type)" $(( $(cat $t) / 1000 )); done
@@ -696,7 +697,15 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Cooling devices: $(for d in /sys/class/thermal/cooling_device*; do [ -e $d ] || continue; printf '%s %s/%s; ' "$(cat $d/type)" "$(cat $d/cur_state)" "$(cat $d/max_state)"; done 2>/dev/null)"
     echo "CPU clusters: $(for d in /sys/devices/system/cpu/cpufreq/policy*; do [ -e $d ] || continue; printf '%s (CPUs %s) %s %s-%s MHz, %s speeds; ' ${d##*/} "$(cat $d/related_cpus)" \
       "$(cat $d/scaling_governor)" $(( $(cat $d/scaling_min_freq) / 1000 )) $(( $(cat $d/scaling_max_freq) / 1000 )) $(wc -w < $d/scaling_available_frequencies); done 2>/dev/null)"
-    echo "Thermal HAL [$(getprop init.svc.vendor.thermal-example)]: $(dumpsys thermalservice 2>/dev/null | grep -E -A4 '^(Thermal Status|Current temperatures from HAL)' | tr -s ' \t\n' ' ' | cut -c1-600)"
+    echo "Thermal HAL [$(getprop init.svc.vendor.thermal-hal)]: $(dumpsys thermalservice 2>/dev/null | grep -E -A4 '^(Thermal Status|Current temperatures from HAL)' | tr -s ' \t\n' ' ' | cut -c1-600)"
+    # Battery (Diagnostics, COMPAT #29): the power supplies in directory order (the order the serviceability service
+    # walks them), and per battery the files it and the health HAL read ("!": missing or unreadable; the EC tunnel
+    # refuses some registers). Never the serial number; a Bluetooth address in a name (a keyboard's battery) is masked.
+    echo "Power supplies (directory order): $(ls -U /sys/class/power_supply 2>/dev/null | tr '\n' ' ' | sed -E 's/[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}/<bt-addr>/g')"
+    echo "Batteries: $(for d in /sys/class/power_supply/*; do [ "$(cat $d/type 2>/dev/null)" = Battery ] || continue
+      printf '%s [scope %s]: ' "${d##*/}" "$(cat $d/scope 2>/dev/null || echo -)"
+      for f in state_of_health capacity cycle_count charge_now charge_full charge_full_design current_now current_avg status manufacturer model_name; do
+        printf '%s=%s ' $f "$(cat $d/$f 2>/dev/null || echo '!')"; done; printf '; '; done | sed -E 's/[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}/<bt-addr>/g')"
     # SELinux (COMPAT #12): the labels sepolicy/ gives, as the device sees them; the wakeup sources' devices, which
     # still need sysfs_wakeup labels (system_suspend reads them); the audit counters (lost: denials not logged)
     echo "SELinux: $(getenforce); labels: $(ls -LdZ /dev/dri/card* /dev/rfkill /dev/block/by-name/super /dev/block/by-name/metadata \
@@ -923,6 +932,47 @@ on early-init && property:ro.boot.hardware.vulkan=pastel
     write /dev/gbos-power/gpu_max_freq 800000000
     setprop vendor.powerhal.config powerhint-qemu.json
 EOF
+# 9c. Thermal HAL: tools/gbos-thermal.c, real temperatures from the kernel's thermal zones, in place of the emulator's
+#    thermal APEX. That one reports two fixed fake values (skin 30.1 °C, battery 30.2 °C, with fake skin throttling
+#    thresholds) and no CPU sensor, so Diagnostics showed no CPU temperature (it asks HardwarePropertiesManager for
+#    CPU temperatures, which system_server gets from IThermal.getTemperaturesWithType(CPU)). mica's thermal HAL has
+#    ARMv8.1 atomics; kukui ships none. Only one IThermal/default may be declared, so the APEX goes (its VINTF
+#    fragment with it). Built here without the NDK (the host can't download it): clang for Android, linked against
+#    the image's own libc, liblog and libbinder_ndk (all LLNDK); the source says why that is enough. The binary
+#    takes the example's name, which vendor_file_contexts already labels hal_thermal_default_exec (step 10), so
+#    init runs it in hal_thermal_default with no new policy. QEMU (Dec 9, by hand with a fake Duet sysfs tree):
+#    thermalservice connects (AIDL 3) and lists the four zones; getDeviceTemperatures(CPU, CURRENT) = [80.123].
+TL=$B/thermal-link; rm -rf $TL; mkdir -p $TL
+for l in /mnt/gb/system_a/system/lib64/libbinder_ndk.so /mnt/gb/system_a/system/lib64/liblog.so /mnt/emu/rt/lib64/bionic/libc.so; do
+  [ -e $l ] || { echo "thermal HAL: $l missing (mounts: scripts/sources.sh)" >&2; exit 1; }; ln -s $l $TL/; done
+clang --target=aarch64-linux-android35 -march=armv8-a -mno-outline-atomics -O2 -fPIE -ffreestanding -nostdinc \
+  -isystem "$(clang -print-resource-dir)/include" -fno-stack-protector -Wall -Wextra -Werror \
+  -c -o $B/gbos-thermal.o $HOME/gbos-duet/tools/gbos-thermal.c
+ld.lld -pie --dynamic-linker=/system/bin/linker64 -z now -z relro -z noexecstack --hash-style=gnu --build-id=sha1 \
+  --allow-shlib-undefined -o $B/gbos-thermal $B/gbos-thermal.o -L$TL -lbinder_ndk -llog -lc
+[ "$($HOME/gbos-duet/scripts/isa_realhits.sh $B/gbos-thermal | awk '{print $1}')" = 0 ] ||
+  { echo "thermal HAL: instructions the Duet lacks" >&2; exit 1; }
+sudo rm $SV/apex/com.android.hardware.thermal.apex
+sudo install -m 755 -o root -g 2000 $B/gbos-thermal $SV/bin/hw/android.hardware.thermal-service.example
+sudo tee $SV/etc/init/android.hardware.thermal-service.gbos.rc >/dev/null <<'EOF'
+# gbos-duet: the Duet's thermal HAL, tools/gbos-thermal.c (scripts/vendor.sh, step 9c)
+service vendor.thermal-hal /vendor/bin/hw/android.hardware.thermal-service.example
+    class hal
+    user nobody
+    group system
+    interface aidl android.hardware.thermal.IThermal/default
+EOF
+sudo tee $SV/etc/vintf/manifest/android.hardware.thermal-service.gbos.xml >/dev/null <<'EOF'
+<!-- gbos-duet: the Duet's thermal HAL, tools/gbos-thermal.c (scripts/vendor.sh, step 9c) -->
+<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.thermal</name>
+        <version>3</version>
+        <fqname>IThermal/default</fqname>
+    </hal>
+</manifest>
+EOF
+
 # 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
 #    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the
 #    labels set by hand above. rebuild.sh checks all four partitions' labels before packing.

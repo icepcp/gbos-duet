@@ -1,0 +1,64 @@
+power: supply: sbs-battery: add state_of_health for Android's battery health
+
+Android reads a battery's health (BatteryManager.BATTERY_PROPERTY_STATE_OF_HEALTH, the "Battery health"
+line of Googlebook's Diagnostics app) from a state_of_health file (or health_index) in the battery's
+power_supply directory. healthd's BatteryMonitor computes nothing itself: with neither file it reports a
+health of 0. Mainline has no such property, so sbs-battery gets a driver attribute (power_supply_config's
+attr_grp): CHARGE_FULL as a percentage of CHARGE_FULL_DESIGN, rounded, at most 100, -ENODATA when either
+is unknown.
+
+gbos-duet's own change (the Duet's battery is an SBS battery behind the ChromeOS EC's I2C tunnel). Applies
+after 0003.
+
+--- a/drivers/power/supply/sbs-battery.c
++++ b/drivers/power/supply/sbs-battery.c
+@@ -1120,6 +1120,41 @@
+ 	.external_power_changed = sbs_external_power_changed,
+ };
+ 
++/*
++ * state_of_health: the full-charge capacity as a percentage of the design
++ * capacity. Android's health HAL (healthd's BatteryMonitor) reads this file
++ * for BatteryManager's BATTERY_PROPERTY_STATE_OF_HEALTH and computes nothing
++ * itself: without it, it reports a health of 0.
++ */
++static ssize_t state_of_health_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	struct power_supply *psy = dev_get_drvdata(dev);
++	union power_supply_propval full, design;
++	s64 soh;
++	int ret;
++
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CHARGE_FULL, &full);
++	if (ret)
++		return ret;
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
++					&design);
++	if (ret)
++		return ret;
++	if (full.intval <= 0 || design.intval <= 0)
++		return -ENODATA;
++
++	soh = ((s64)full.intval * 100 + design.intval / 2) / design.intval;
++	return sysfs_emit(buf, "%d\n", (int)min_t(s64, soh, 100));
++}
++static DEVICE_ATTR_RO(state_of_health);
++
++static struct attribute *sbs_attrs[] = {
++	&dev_attr_state_of_health.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(sbs);
++
+ static int sbs_probe(struct i2c_client *client)
+ {
+ 	struct sbs_info *chip;
+@@ -1147,6 +1182,7 @@
+ 	chip->client = client;
+ 	psy_cfg.of_node = client->dev.of_node;
+ 	psy_cfg.drv_data = chip;
++	psy_cfg.attr_grp = sbs_groups;
+ 	chip->last_state = POWER_SUPPLY_STATUS_UNKNOWN;
+ 	sbs_invalidate_cached_props(chip);
+ 	mutex_init(&chip->mode_lock);

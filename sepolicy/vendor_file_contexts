@@ -21,3 +21,5 @@
 /dev/block/by-name/userdata	u:object_r:userdata_block_device:s0
 # The kukui port's libperfmgr power HAL (scripts/vendor.sh, step 9b); the power.stats example is labeled already
 /vendor/bin/hw/android\.hardware\.power-service\.lineage-libperfmgr	u:object_r:hal_power_default_exec:s0
+# mica's procfs reader (Task Manager; graft.sh adds it to system_ext; type in sepolicy/gbos.cil)
+/system_ext/bin/com\.google\.android\.desktop\.procfs-reader	u:object_r:procfs_reader_exec:s0

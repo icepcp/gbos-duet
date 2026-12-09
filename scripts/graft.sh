@@ -66,6 +66,16 @@ for f in etc/init/super-partition-utils.rc bin/hw/com.google.android.desktop.sup
   sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/$f; done
 sudo cp -a $MSE/etc/vintf/manifest/com.google.android.desktop.super-partition-utils.xml $S/system_ext/etc/vintf/manifest/
 sudo cp -a /mnt/gb/system_a/system/lib64/libsuper_partition_utils_aidl_V1.dylib.so $S/system/system/lib64/
+echo "== system_ext: procfs reader (Task Manager's running apps)"
+# Task Manager lists running apps through com.google.android.desktop.procfs_reader.IProcfsReader/default, a lazy
+# Rust service of mica's (boot 13b: it asked 164 times; nothing could start it, and it showed no apps). ARMv8.0-clean,
+# and every symbol resolves against our system's Rust dylibs (Dec 9). Unlike super-partition-utils it keeps mica's
+# own domain and labels (sepolicy/gbos.cil): Task Manager has to call it when enforcing. A system service, not a
+# VINTF one: its .rc's interface line is all servicemanager needs to have init start it.
+sudo cp -a $MSE/bin/com.google.android.desktop.procfs-reader $S/system_ext/bin/
+sudo cp -a $MSE/etc/init/procfs-reader.rc $S/system_ext/etc/init/
+sudo cp -a $MSE/lib64/libprocfs_reader.dylib.so $S/system_ext/lib64/
+sudo cp -a /mnt/gb/system_a/system/lib64/libprocfs_reader_aidl.dylib.so $S/system/system/lib64/
 echo "== system: VINTF entries for mica's system_server services"
 # servicemanager refuses to register a VINTF-stable interface that no manifest declares ("Could not find ... in
 # the VINTF manifest"). mica's system_server registers three: IDrmNetworkService, IVideoChatManager and ISnapshot

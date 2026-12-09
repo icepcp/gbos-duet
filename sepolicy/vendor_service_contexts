@@ -12,3 +12,4 @@ com.android.desktop.drm_network.IDrmNetworkService/default                   u:o
 com.google.android.aqueduct.IAqueduct/default                                u:object_r:aqueduct_service:s0
 com.google.android.desktop.ISuperPartitionUtils/default                      u:object_r:super_partition_utils_service:s0
 vendor.google.desktop.vpd_executor.IVpdExecutor/default                      u:object_r:vpd_executor_service:s0
+com.google.android.desktop.procfs_reader.IProcfsReader/default             u:object_r:procfs_reader_service:s0
