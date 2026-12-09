@@ -2313,3 +2313,23 @@ don't appear in Googlebook at all (COMPAT #17, untested): a later image needs a 
   `build/out/archive/gbos-duet-installer-20261210-boot16.img.zst`, sha256 `ea5db4ee…e449`.
 - **`dev_boot_usb` survives the wipe.** Boot 16's firmware log: depthcharge keeps vboot's nvdata in the SPI flash's
   `RW_NVRAM` area ("FMAP: area RW_NVRAM found @ 554000", "Saving nvdata"), not on the eMMC.
+
+## The installer's first run on the Duet: stopped at the payload check (Dec 10)
+
+The user's photo: depthcharge booted the installer stick, the menu showed (readable, landscape), and the keys worked:
+the user chose Install and confirmed with the 2-second power press. Those were the two things QEMU couldn't test.
+Then the payload check: PAYLOAD-KERN, -PERM and -VBMETA matched; **"PAYLOAD-SUPER doesn't match: rewrite the stick"**.
+`check` runs before `layout`, so nothing was written to the eMMC: ChromeOS is intact. No kernel error lines on the
+screen (the installer's console shows `loglevel=4`, so I/O errors at KERN_ERR would have printed), so the read didn't
+fail outright: it returned different bytes, or fewer.
+
+My side is clean: the super region of `build/out/gbos-duet-installer.img` and of the decompressed archive the user
+downloaded (sectors 331776.., 7168 MiB) both hash `57d67c4c…`, the payload's sum. So the bytes changed between the
+download and the installer's read: the write to the stick, the stick, or the installer's reads under our kernel (xHCI and
+usb-storage on the Duet; QEMU read through virtio-scsi). Asked the user (Discord, `build/out/briefing-emmc16-check.md`)
+for the .zst's sha256, the stick's PAYLOAD-SUPER hashed from ChromeOS (twice if it's wrong), how they wrote the stick,
+the stick's model and size, and `install-log.txt`.
+- ChromeOS reads `57d67c4c…`: the stick is fine and the installer's read differs, so look at our kernel's USB reads
+  (this matters for the live stick too).
+- Something else, the same twice: a bad write; rewrite, perhaps to another stick.
+- Two different results: the stick is unreliable.
