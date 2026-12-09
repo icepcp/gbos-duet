@@ -409,15 +409,22 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   three of the 22 libraries it needs (`libqpdf`, `libcupsfilters`, `libusb`) use ARMv8.1 atomics; build those for
   ARMv8.0 first (notes/FINDINGS.md, "Printing"). Network printing goes through AOSP's BuiltInPrintService, already
   in the image (untested).
-- [ ] **Boot 13 image (Dec 7 18:31; sent to the user):** `build/out/archive/gbos-duet-usb-20261207-boot13.img.zst`,
-  sha256 `c7f36913…63e2a526`, sources at `3dfe2cf`, briefing `build/out/briefing-boot13.md`. QEMU check passed
-  (Dec 8, notes/FINDINGS.md, "Boot 13 checked under QEMU"); warm snapshot saved from it.
+- [x] **Boot 13 image (Dec 7 18:31; booted Dec 8 01:58, logs read Dec 9):** `build/out/archive/gbos-duet-usb-20261207-boot13.img.zst`,
+  sha256 `c7f36913…63e2a526`, sources at `3dfe2cf`, briefing `build/out/briefing-boot13.md`. **Bluetooth works**
+  (first try with CPU 0's 100 µs wake-up limit; no aborts; the keyboard connected) and **printing works** (network
+  printer, Android's built-in print service). The user's crashes came from boot 12's second session on the same
+  stick: the battery page's cause is Android's USB service never starting (no `android.hardware.usb.host`
+  declared). Notes: notes/FINDINGS.md, "Boot 13 on the Duet"; logs `build/duet-logs/boot13-20261208`.
 - [ ] **Boot 13b image (Dec 8; sent, replaces 13):** `build/out/archive/gbos-duet-usb-20261208-boot13b.img.zst`, sha256
   `8d521aab…20cd8eb7`, sources at `656f2a1`, briefing `build/out/briefing-boot13b.md`. Warm QEMU check passed
   (Task Manager). Contents: mica's serviceability app (Task Manager and Tips crash without it: COMPAT #29),
   the kernel with sdhci-pci and Terminus 16x32, Android's console pinned to 8x16. Warm QEMU check: Task Manager
-  opens for user 10 without "Failed to bind". The battery page's crash needs the Duet's logs.
-- [ ] **Boot 14 image (Dec 8; built, not sent: after 13b's logs):** `build/out/archive/gbos-duet-usb-20261208-boot14.img.zst`,
+  opens for user 10 without "Failed to bind". **The battery page still crashes in 13b** (its cause, the missing USB
+  service, is fixed in 14). 13b's checks: Tips and Task Manager; Bluetooth's first try again (then drop gbos-bt's
+  lower-speed tries); the UART's overrun count in thermal.txt, and whether a key ever repeats by itself (a lost
+  key-release); the dexopt result.
+- [ ] **Boot 14 image (Dec 8; built, not sent: after 13b's logs; rebuilt Dec 9 with `android.hardware.usb.host` for the
+  battery page, COMPAT #29: the sha and sources below are the Dec 8 build's until the rebuild is recorded):** `build/out/archive/gbos-duet-usb-20261208-boot14.img.zst`,
   sha256 `bb281904…12c45b11` (rebuilt Dec 8 for the early power HAL block in info.txt, sources at `b6456b6`), briefing
   `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). Contents: 13b plus the libperfmgr
   power HAL and the formattable `/data`. Still permissive: enforcing waits for 13b's denials (the 13b briefing had

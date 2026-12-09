@@ -1798,3 +1798,108 @@ fb idle-state path).
   it (`ApkAssets.finalize() timed out after 10 seconds`): the other nine crashes were DeadSystemException. On the
   Duet the battery page and Tips need boot 13b's logs.
 
+
+## Boot 13 on the Duet: Bluetooth and printing work; the battery page's crash explained (Dec 9)
+
+The user: "this is for boot 13 and not 13b. Bluetooth worked and printing works too". Logs:
+`build/duet-logs/boot13-20261208`, with two sessions on the stick:
+- **`boot-00004` (Dec 7 18:39, 17 min) is boot 12's image again**, its second session: `bluetooth.hci.msft_vendor_opcode`
+  is still 64542 and info.txt has no CPU-0 limit lines.
+- **`boot-00005` (Dec 8 01:58, 9 min) is boot 13**: the opcode is 0 and the limit is in place. The kernel is the same
+  build (#8, Dec 7 09:21): 13b is the first image with a new kernel.
+
+**Bluetooth (COMPAT #5): works.**
+- Boot 13 sets `pm_qos_resume_latency_us` = 100 on CPU 0 before `hci_uart` loads, and pins the UART's interrupt there
+  (`gbos-bt.sh qos`).
+- **The boot's own power-on worked at once** (try 1, 3 Mbaud). In every earlier boot it had failed: boots 10, 11 and
+  12, and boot 12's second session.
+- The stack set the chip up 3 times (Bluetooth off and on). There was no frame error after any "setup completed", no
+  command timeout, and no abort: with the Microsoft extension off, the 0xfc1e timeouts are gone.
+- The user turned Bluetooth on from the quick settings, and the keyboard connected through uhid.
+- CPU 0's idle counts confirm the limit held. Its `cpu-sleep` and `cluster-sleep` counts stayed at 505 and 10363 from
+  18 s to the end of boot (74 s), while CPU 1's kept rising.
+- **Boot 12's second session is the control.**
+  - Tries 1 and 2 (deep idle on) lost bytes: `oe:2`, then command timeouts on 0x0c14 and 0x1002.
+  - Try 3 turned every core's deep idle states off (boot 12's ladder), and those stayed off for the session.
+  - After try 3, the stack set the chip up 75 more times, still aborting on the Microsoft extension. Across those 75
+    setups there were 0 frame errors after "setup completed" and 0 command timeouts. Boot 12's first session, with
+    deep idle on, lost bytes in 7 of its 22 setups.
+- So the lost bytes were the UART's CPU waking too slowly from `cpu-sleep` (200 µs) or `cluster-sleep` (400 µs). The
+  receive FIFO's interrupt comes at 16 of 32 bytes, about 53 µs at 3 Mbaud.
+- **One overrun remains.** In boot 13, thermal.txt's last line shows `oe:1`, between 432 and 493 s, and the stack
+  logged one "Unhandled event of type Unknown EventCode(0x00)" at that time. That was with the keyboard connected,
+  and the stack carried on.
+  - CPU 0 takes every device interrupt (the GIC's default), so a long handler or softirq there can still delay the
+    UART's interrupt by more than 53 µs.
+  - If a key ever repeats by itself (a lost key-release), there are two next steps. One: move the UART's interrupt to
+    another core, with the limit on that core. Two: lower the receive trigger level (`rx_trig_bytes`, if 8250_mtk
+    exposes it), so the interrupt comes earlier.
+- The retry ladder (lower speeds, deep idle off) stays until 13b confirms the first try again. Then it goes, under the
+  remove-fallbacks rule.
+
+**Printing (COMPAT #31): works.**
+- Chrome's print dialog → PrintSpooler → Android's `BuiltInPrintService` (`com.android.bips`), which found the printer
+  by mDNS.
+- The job went queued → started → blocked (briefly) → started → completed in 41 s. An earlier job was cancelled.
+- Logged on the side: the print-plugin recommendation service (`com.google.android.printservice.recommendation`) isn't
+  found for user 10. That's harmless: it only suggests plugins.
+
+**The user's crashes (COMPAT #29) are all in boot 12's second session.** Boot 13's session has 0 Java crashes,
+0 native crashes and 0 ANRs, and none of these apps was opened in it.
+- **Tips** (once) and **Task Manager** (once): `RemoteException: Failed to bind to
+  vendor.google.desktop.serviceability.VendorServiceabilityService`, as expected. Boot 13b adds the app.
+- **The battery page** (3 times, Settings): `NullPointerException ... UsbManager.getDeviceList() on a null object
+  reference`.
+  - It comes from `com.google.android.settings.fuelgauge.reversecharging.ReverseChargingBasePreferenceController.updateUsbDevice`,
+    called from `onStart` while `PowerUsageBase` starts.
+  - `getSystemService(UsbManager)` is null because Android's USB service never started on the Duet: there's no
+    `StartUsbService` in any Duet log.
+  - SystemServer starts `UsbService` only when the device declares `android.hardware.usb.host` or
+    `android.hardware.usb.accessory`, or on an emulator (`ro.boot.qemu=1`, which QEMU's command line sets). That's why
+    the page never crashed under QEMU.
+  - Our vendor is the emulator's and declares neither. mica's vendor declares both, and no file in any of our
+    partitions marks them unavailable.
+  - Fix (boot 14's image): declare `android.hardware.usb.host`, which the Duet has. Not `usb.accessory`: the Duet has
+    no USB gadget configured.
+  - This also gives apps the USB host API (`UsbManager.getDeviceList`, permission prompts).
+- Boot 12's session also had the repair-mode crash (removed in 13) and the Bluetooth app's crashes from the Microsoft
+  extension (fixed in 13).
+
+**SELinux (COMPAT #12), boot 13, permissive.**
+- 257 denial lines in the kernel log, about 50 kinds, against boot 12's 1385 lines. None is Bluetooth's: the HAL,
+  pairing and the keyboard all ran. The rest is listed in COMPAT #12.
+- The labels line: `iio:device0` now has its own type.
+- Two power-supply `status` files are still plain `sysfs`: the EC's charger and the smart battery. Nothing was denied
+  reading them in permissive.
+- system_server now reads the pen's battery as `sysfs_batteryinfo` (boot 13's label), and needs a rule for it.
+
+**Heat (COMPAT #13).** Over 9 minutes:
+- cpu-thermal read 42–60 °C.
+- Both clusters reached 1989 MHz.
+- Every cooling device stayed at 0.
+
+**The colour-mode line, every frame.**
+- SurfaceFlinger logs "map unknown (BT709 sRGB Full range)/(Unknown RenderIntent) to default color mode" up to 60
+  times a second while the screen changes: 9,906 lines in boot 13's 9 minutes, about 7% of the main log. It has
+  appeared in every Duet boot since 7.
+- `persist.sys.sf.native_mode` is 256, a vendor colour mode. mica's product overlay `FrameworkDesktopOverlay.apk` sets:
+  - `config_availableColorModes` = [0, 256];
+  - `config_mappedColorModes` = [0, 256, 0, 0].
+  These were read with a small resources.arsc reader, because aapt 1 can't parse Android 17's sparse and compact
+  entries.
+- framework-res's own defaults are [] and [0, 1, 2, 3].
+- With a vendor mode, SurfaceFlinger asks the display for render intent 256. drm_hwcomposer doesn't offer it, so the
+  lookup falls back to the native mode and logs, every frame. The picture is the native one either way.
+- How the Duet got 256 isn't in the logs. The default would be Natural (0) unless a setting chose otherwise, for
+  example "Boosted" restored from a phone, which maps to 256.
+- Deferred. The fix is Natural (0) as the mode: `settings put system display_color_mode 0` per user, or our own overlay
+  with `config_availableColorModes` = [0]. It isn't a speed item, and it doesn't belong in an image that's already
+  built.
+
+**Log volume.** Boot 13's main log filled 3 files (about 138,000 lines) in 9 minutes, without an app crash. The biggest
+sources:
+- the Play Store (Finsky, about 15,700 lines);
+- the colour-mode line above;
+- `XmlUtil` errors (8,852 lines, a resource not found in a Google app);
+- system_server clearing app code caches after the update's new fingerprint (648 calls, 7,800 lines);
+- SetupWizard (4,908 lines).
