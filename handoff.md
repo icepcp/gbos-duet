@@ -464,12 +464,14 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      Android sees no update between them, the apps 14 compiles stay compiled, and the planes are the only change the
      user can feel. Anything touching system, system_ext or product changes the tag (and throws compiled code away).
   4. Hardware video decoding (COMPAT #35): a large job.
-- [ ] **Boot 16 (after 15), batched:** mica's procfs reader for Task Manager (COMPAT #29; system_ext, so it changes the
-  tag. Checked Dec 9: ISA clean, and every symbol resolves against our staged system's Rust dylibs (FINDINGS, "Boot
-  13b on the Duet"). Left: the files, the VINTF fragment and a domain taken from mica's
-  system_ext CIL: init won't start a service without a domain transition, even permissive); the colour mode set to
-  Natural (the per-frame SurfaceFlinger line; not in 15, whose briefing asks about colours); gbos-bt's retry ladder
-  pruned to try 1 (QEMU can't run gbos-bt: `sh -n` the staged script, leave try 1's path alone).
+- [ ] **Boot 16 (after 15): Task Manager's open apps and Diagnostics' battery health and CPU temperature** (the
+  user, Dec 9; COMPAT #29, #13; FINDINGS, "Task Manager's open apps, Diagnostics' battery health..."). In the
+  image: mica's procfs reader with mica's SELinux domain (graft.sh, sepolicy/gbos.cil); kernel patch 0007 (sbs
+  `state_of_health`); our thermal HAL, `tools/gbos-thermal.c` (vendor.sh step 9c, replaces the example APEX). QEMU
+  checked by hand before the build (thermal path and health property with fake trees). Built Dec 9 from `9e274da`
+  (BUILD-STATUS). It changes system_ext, so the fingerprint tag changes and apps compile again.
+  Left for a later image: the colour mode set to Natural (the per-frame SurfaceFlinger line; boot 15's briefing asks
+  about colours first), and gbos-bt's retry ladder pruned to try 1 (`sh -n` the staged script; leave try 1 alone).
 - [ ] **SELinux enforcing pass, prepared while 14 and 15 run:** policy for boots 13 and 13b's remaining kinds (COMPAT
   #12), checked under enforcing QEMU, where `Access denied finding property` names the `vendor_default_prop` reads.
   A boot of its own later.

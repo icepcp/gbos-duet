@@ -1952,7 +1952,7 @@ its log partition starts again at `boot-00001` (Dec 9 08:33, 9 minutes; a first 
   - The service is mica's system_ext `com.google.android.desktop.procfs-reader`: a lazy AIDL service in Rust, `user
     system`, `group system readproc`. It needs `libprocfs_reader.dylib.so`, `libprocfs_reader_aidl.dylib.so` and the
     Rust runtime dylibs (tokio, binder_rs, log_rust, logger, std).
-  - It has a VINTF entry and a domain in mica's `system_ext_sepolicy.cil`. We ship none of them.
+  - It has a domain in mica's `system_ext_sepolicy.cil` (no VINTF entry, checked Dec 9: a plain system service). We ship neither.
   - To add it: the files, an ARMv8.0 check (`isa_realhits.sh`), the VINTF fragment, and a domain in our policy.
     What Task Manager shows without it is the user's call: they said it works.
 
@@ -1987,3 +1987,66 @@ manager in the first 15 minutes, then the apps again after the compilation.
   - `system_ext/lib64/libprocfs_reader.dylib.so`;
   - `libprocfs_reader_aidl.dylib.so`, from mica's system/lib64.
 - Plus the VINTF fragment and the domain from mica's system_ext CIL.
+
+## Task Manager's open apps, Diagnostics' battery health and CPU temperature (Dec 9; fixed in boot 16's image)
+
+The user, after 13b: "Task manager doesnt show the apps open / Diagnostics doesnt show battery health and CPU temp".
+All three causes were read from the apps' code (dexdump; Android 17's framework dex crashes dexdump, so the
+framework side came from services.jar and from disassembling mica's `android.hardware.thermal-V3-ndk.so`).
+
+**Task Manager** needs mica's procfs reader (13b's section). Boot 16's image adds it to system_ext (graft.sh) with
+mica's own domain, types and rules (sepolicy/gbos.cil; platform names versioned). The policy compiles with every
+neverallow check. The domain has to be `coredomain`: it runs a /system_ext file.
+
+**Battery health.** Diagnostics' battery card (`BatteryCardKt`) shows percentage, cycle count, current, design
+capacity and state of health.
+- State of health is `BatteryManager.getIntProperty(10)`: the value lands in `BatteryInfo.stateOfHealth`, and the
+  neighbouring calls (1, 2, 3) are CHARGE_COUNTER, CURRENT_NOW and CURRENT_AVERAGE, as in AOSP.
+- The health HAL answers it from the first non-device-scoped battery's `state_of_health` file, else
+  `health_index` (AOSP `healthd/BatteryMonitor.cpp`, read Dec 9). With neither, it returns 0 with status OK. It
+  never computes one from charge_full / charge_full_design. The pen's battery (`scope` Device) is skipped.
+- Mainline has no such property, so kernel patch 0007 adds a driver attribute to sbs-battery (`attr_grp`):
+  CHARGE_FULL × 100 / CHARGE_FULL_DESIGN, rounded, at most 100, -ENODATA when either is unknown.
+- QEMU check of the Android side: a fake power_supply tree bind-mounted over `/sys/class/power_supply` with
+  `state_of_health` = 93, health HAL restarted: `service call batteryproperties 1 i32 10` (as system) returns 93.
+  Before the restart, with no file: 0, status OK. The kernel attribute itself needs the Duet's battery.
+- Design capacity and cycle count come from the serviceability app (`ServiceabilityManager.fetchBatteryInfo`) and
+  the battery intent. The app reads the first `/sys/class/power_supply` entry that works. sysfs lists entries in
+  kernfs hash order (checked against this host's `/sys/kernel` and `/sys/class/block`; `/sys/class/net` differs
+  because it's salted by network namespace). The Duet's order is CROS_USBPD_CHARGER0, sbs-12-000b, then the pen.
+  The charger comes first, but its missing `capacity` becomes `ReadNumberException`, which skips to the next
+  entry. So the battery is read, and no rename is needed. Text fields (`manufacturer`, `model_name`, `status`)
+  aren't caught that way. Boot 16's info.txt lists the supplies in directory order, with each battery's fields.
+
+**CPU temperature.** Diagnostics calls `HardwarePropertiesManager.getDeviceTemperatures(CPU, CURRENT)`. It runs as
+`android.uid.system`, so the permission check passes. system_server's JNI uses the AIDL thermal HAL (it links
+`android.hardware.thermal-V3-ndk.so`).
+- Ours was the emulator's example HAL. It reports two fixed values: skin 30.1 °C and battery 30.2 °C. It also
+  reports skin "thresholds" of 30–36 °C, and Android computed a thermal headroom from those. It has no CPU sensor.
+- mica's HAL (`thermal-service.pixel`) has 131 LSE/RCpc hits. kukui ships no thermal service. The NDK can't be
+  downloaded here.
+- `tools/gbos-thermal.c` is a C AIDL service. It declares the few bionic, liblog and libbinder_ndk functions it
+  uses, has its own `_start` (what crtbegin_dynamic does: `__libc_init` with empty structors), and is linked by
+  ld.lld against the image's own libraries. It is built for the `aarch64-linux-android` triple, which keeps x18
+  free for the shadow call stack (0 uses), with `-march=armv8-a -mno-outline-atomics`: `isa_realhits` 0,
+  `symcheck` OK.
+- The wire format was checked in mica's NDK library:
+  - transaction codes 1–12 (BpThermal: `mov w1, #n`), plus 16777215 (version) and 16777214 (hash);
+  - Temperature: size, type, name, value, throttlingStatus;
+  - each array element is preceded by int32 1 (`AParcel_writeStdVectorParcelableElement`).
+  - The V3 hash (`4c4fc474…`) is the same in mica's library and the emulator's HAL.
+- Choices:
+  - every status is NONE, with no thresholds and no cooling devices. A status above NONE makes Android ask apps to
+    slow down, SHUTDOWN powers off, and the user prefers speed;
+  - callbacks are accepted and never called;
+  - `forecastSkinTemperature` returns NaN rather than EX_UNSUPPORTED_OPERATION. ThermalManagerService's wrapper
+    catches only RemoteException there, so an error would reach the app asking for its headroom.
+- QEMU (Dec 9, by hand: the example HAL stopped, ours started with a fake Duet tree under /data/local/tmp):
+  - thermalservice reconnected ("ThermalHAL AIDL 3 connected") and listed cpu-thermal 80.123 (CPU), tboard1/2
+    (UNKNOWN) and sbs-12-000b 36.5 (BATTERY);
+  - `service call hardware_properties 1 s16 android i32 0 i32 0` as system returned [80.123] (float bits
+    0x42a03efa), BATTERY [36.5], and the throttling thresholds empty;
+  - direct calls: version 3, the hash, NaN forecast, empty arrays, callback registration OK, unknown code →
+    "Not a data message".
+- In the image it takes the example's file name, which vendor_file_contexts already labels hal_thermal_default_exec,
+  and the example APEX goes.

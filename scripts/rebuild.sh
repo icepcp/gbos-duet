@@ -2,6 +2,11 @@
 # rebuild.sh: repack staged partitions (stage/<p> -> parts/<p>.img for each staged dir) and the disk.
 set -euo pipefail
 B=~/gbos-duet/build; cd $B; mkdir -p parts
+# graft.sh stages the emulator's system; hybrid.sh then puts mica's framework on it. Without hybrid.sh, system_server
+# crashes at every start (mica's overlay names DesktopDeviceStatePolicy, which only mica's jars have): Dec 9's first
+# boot 16 build, run as graft.sh + rebuild.sh. desktop-services.jar exists only in mica's framework.
+[ ! -d stage/system ] || [ -e stage/system/system/framework/desktop-services.jar ] ||
+  { echo "staged system has no mica framework: run scripts/hybrid.sh after graft.sh" >&2; exit 1; }
 # SELinux: the shipped policy is the staged CILs compiled, and every staged file has its file_contexts label
 ~/gbos-duet/scripts/sepolicy.sh check
 # system_dlkm is not staged: reuse the emulator's image as-is (kernel modules match kernel-ranchu)
