@@ -1920,3 +1920,17 @@ Warm QEMU checks:
 - **Boot 15:** the generic backend, 0 failed commits, 0 refused framebuffers.
 
 Archives and shas: handoff.md.
+
+**Does the USB service reopen adb? No (checked Dec 9, before sending 14).** Boot 14 is the first Duet boot with
+`UsbService`, whose device manager sets `sys.usb.config`, and init's `init.usb.rc` starts adbd for configs that
+include `adb`. adb gives root without a key (`ro.adb.secure=0`), so this matters (COMPAT #1).
+- **No USB gadget can come up.** The kernel builds the Duet's controller host-only: `CONFIG_USB_MTU3_HOST=y`, from
+  `kernel/duet.config`. Boot 13's kernel log shows "mtu3 11201000.usb: dr_mode: 1" (host) and the xHCI host. No UDC
+  registered (no "udc" line), so there is nothing a gadget config could bind to.
+- **Whether adbd starts isn't up to UsbService.** Android's adb service, which already runs, starts it from the
+  `adb_enabled` setting. That setting comes from `persist.sys.usb.config`, which `gbos-system.rc` pins to `none` at
+  zygote-start (boot 10). `UsbDeviceManager` only adds `adb` to the USB functions when adb is already enabled.
+- **If someone turns USB debugging on**, adbd still listens on `vsock:5555` only (`service.adb.listen_addrs`, boot
+  10), as before.
+- info.txt's adb line is written at boot completion, after system_server has started UsbService, so boot 14's logs
+  will show adbd's state.

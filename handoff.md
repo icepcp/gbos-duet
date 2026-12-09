@@ -428,7 +428,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   as before; patch 0006 is in its kernel but does nothing without overlay planes), briefing
   `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). New on Dec 9: `android.hardware.usb.host`
   declared, the battery page's fix (COMPAT #29). Warm QEMU check: the feature listed, UsbService started (`dumpsys usb`
-  with its host manager), the power HAL running, 0 crashes, 0 failed node writes. The Dec 8 build (`…20261208-boot14…`,
+  with its host manager), the power HAL running, 0 crashes, 0 failed node writes. The Dec 8 build (`…20261208-boot14-superseded…`,
   `bb281904…`, sources `b6456b6`) is superseded. Contents: 13b plus the libperfmgr
   power HAL and the formattable `/data`. Still permissive: enforcing waits for 13b's denials (the 13b briefing had
   promised it for 14; the 14 briefing says it moved). QEMU, alone: cold boot 25.8 min, no crashes, the hints move the
