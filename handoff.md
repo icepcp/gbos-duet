@@ -415,7 +415,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   printer, Android's built-in print service). The user's crashes came from boot 12's second session on the same
   stick: the battery page's cause is Android's USB service never starting (no `android.hardware.usb.host`
   declared). Notes: notes/FINDINGS.md, "Boot 13 on the Duet"; logs `build/duet-logs/boot13-20261208`.
-- [ ] **Boot 13b image (Dec 8; sent, replaces 13):** `build/out/archive/gbos-duet-usb-20261208-boot13b.img.zst`, sha256
+- [x] **Boot 13b image (Dec 8; booted Dec 9 08:33 on a freshly written stick; logs read Dec 9: Tips and Task Manager
+  work, Bluetooth's first try again, the compilation never ran in its 9 minutes; notes/FINDINGS.md, "Boot 13b on the
+  Duet"):** `build/out/archive/gbos-duet-usb-20261208-boot13b.img.zst`, sha256
   `8d521aab…20cd8eb7`, sources at `656f2a1`, briefing `build/out/briefing-boot13b.md`. Warm QEMU check passed
   (Task Manager). Contents: mica's serviceability app (Task Manager and Tips crash without it: COMPAT #29),
   the kernel with sdhci-pci and Terminus 16x32, Android's console pinned to 8x16. Warm QEMU check: Task Manager

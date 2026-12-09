@@ -1934,3 +1934,45 @@ include `adb`. adb gives root without a key (`ro.adb.secure=0`), so this matters
   10), as before.
 - info.txt's adb line is written at boot completion, after system_server has started UsbService, so boot 14's logs
   will show adbd's state.
+
+## Boot 13b on the Duet: Tips and Task Manager work; Task Manager wants mica's procfs reader (Dec 9)
+
+The user: "13b both apps working thank you". Logs: `build/duet-logs/boot13b-20261209`. The stick was written fresh, so
+its log partition starts again at `boot-00001` (Dec 9 08:33, 9 minutes; a first boot with setup). The kernel is 13b's
+(#10, Dec 8 02:15; `fbcon=font:VGA8x16` on the command line).
+
+**Tips and Task Manager (COMPAT #29): work.**
+- Both opened (Tips' deep link and hub, then Task Manager's main activity).
+- 0 Java crashes, 0 native crashes, 0 ANRs in the session.
+- No "Failed to bind to ...VendorServiceabilityService": mica's serviceability app does its job.
+- **Task Manager also wants mica's procfs reader.**
+  - It asked servicemanager for `com.google.android.desktop.procfs_reader.IProcfsReader/default` 164 times
+    ("Waited one second ... is service started?"), and `ctl.interface_start` was refused, because nothing declares it.
+  - It then read `/proc/stat` itself (`system_app` → `proc_stat`, denied under enforcing).
+  - The service is mica's system_ext `com.google.android.desktop.procfs-reader`: a lazy AIDL service in Rust, `user
+    system`, `group system readproc`. It needs `libprocfs_reader.dylib.so`, `libprocfs_reader_aidl.dylib.so` and the
+    Rust runtime dylibs (tokio, binder_rs, log_rust, logger, std).
+  - It has a VINTF entry and a domain in mica's `system_ext_sepolicy.cil`. We ship none of them.
+  - To add it: the files, an ARMv8.0 check (`isa_realhits.sh`), the VINTF fragment, and a domain in our policy.
+    What Task Manager shows without it is the user's call: they said it works.
+
+**Bluetooth (COMPAT #5).**
+- The first try worked again: 2 of 2 boots with CPU 0's limit.
+- The stack set the chip up twice, with no frame error after setup and no timeout.
+- thermal.txt's UART column stayed empty: no overruns in 9 minutes.
+- The keyboard wasn't paired again on this fresh stick.
+- So gbos-bt's other tries (re-probes at lower speeds, every core's deep idle off) can go in the next image built.
+
+**App compilation (COMPAT #34): not run.** `gbos-dexopt` waits 20 minutes after boot, and the session ended at
+9 minutes. It runs in boot 14 for the first time. Boot 14's briefing splits the user's judgement in time: the power
+manager in the first 15 minutes, then the apps again after the compilation.
+
+**Heat (COMPAT #13).**
+- First-boot work (package scan, setup, dex verification) took cpu-thermal to 80 °C at 3 minutes. Both CPU
+  clusters' cooling devices were at 1 in that minute's sample: the first throttling seen on the Duet.
+- From 5 minutes it was 48–65 °C.
+
+**SELinux (COMPAT #12).** 202 kernel denial lines. These are boot 13's kinds, plus:
+- `system_app` (Task Manager) reading `proc_stat`, and its `IProcfsReader` lookup;
+- the first boot's writes to `/data` by `secure_element` and a `priv_app` (`system_data_file`);
+- `platform_app` searching `system_data_file` (AOSP's `bug=b/306090533`).
