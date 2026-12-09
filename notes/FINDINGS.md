@@ -1903,3 +1903,20 @@ sources:
 - `XmlUtil` errors (8,852 lines, a resource not found in a Google app);
 - system_server clearing app code caches after the update's new fingerprint (648 calls, 7,800 lines);
 - SetupWizard (4,908 lines).
+
+**Boots 14 and 15 rebuilt with the fix (Dec 9).** `scripts/vendor.sh` step 3b declares `android.hardware.usb.host`
+(`9ad7ec4`). Both held images come from that one tree:
+- **Boot 14** is built with `GBOS_HWC=client`: the client backend, as in its Dec 8 build.
+- **Boot 15** uses the default, the `generic` backend.
+
+Patch 0006 is in both kernels. On 14 it does nothing, because the client backend's only framebuffer is the full
+screen.
+
+Warm QEMU checks:
+- **Both images:** `pm list features` lists `android.hardware.usb.host`; `dumpsys usb` answers, with its host
+  manager; the power HAL runs; 0 crashes.
+- **Boot 14** also logged `StartUsbService`. Under QEMU that proves nothing new, since the emulator path starts the
+  service anyway.
+- **Boot 15:** the generic backend, 0 failed commits, 0 refused framebuffers.
+
+Archives and shas: handoff.md.

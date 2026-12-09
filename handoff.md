@@ -423,10 +423,13 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   service, is fixed in 14). 13b's checks: Tips and Task Manager; Bluetooth's first try again (then drop gbos-bt's
   lower-speed tries); the UART's overrun count in thermal.txt, and whether a key ever repeats by itself (a lost
   key-release); the dexopt result.
-- [ ] **Boot 14 image (Dec 8; built, not sent: after 13b's logs; rebuilt Dec 9 with `android.hardware.usb.host` for the
-  battery page, COMPAT #29: the sha and sources below are the Dec 8 build's until the rebuild is recorded):** `build/out/archive/gbos-duet-usb-20261208-boot14.img.zst`,
-  sha256 `bb281904…12c45b11` (rebuilt Dec 8 for the early power HAL block in info.txt, sources at `b6456b6`), briefing
-  `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). Contents: 13b plus the libperfmgr
+- [ ] **Boot 14 image (rebuilt Dec 9; not sent: after 13b's logs):** `build/out/archive/gbos-duet-usb-20261209-boot14.img.zst`,
+  sha256 `875f17b8…f58f1a463`, sources at `9ad7ec4` built with `GBOS_HWC=client` (the drm_hwcomposer client backend,
+  as before; patch 0006 is in its kernel but does nothing without overlay planes), briefing
+  `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). New on Dec 9: `android.hardware.usb.host`
+  declared, the battery page's fix (COMPAT #29). Warm QEMU check: the feature listed, UsbService started (`dumpsys usb`
+  with its host manager), the power HAL running, 0 crashes, 0 failed node writes. The Dec 8 build (`…20261208-boot14…`,
+  `bb281904…`, sources `b6456b6`) is superseded. Contents: 13b plus the libperfmgr
   power HAL and the formattable `/data`. Still permissive: enforcing waits for 13b's denials (the 13b briefing had
   promised it for 14; the 14 briefing says it moved). QEMU, alone: cold boot 25.8 min, no crashes, the hints move the
   limits; saved as the warm snapshot.
@@ -450,10 +453,11 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      unchanged), vendor.sh step 6 `vendor.hwc.backend_override=generic` + `vendor.hwc.drm.scale_with_gpu=true`
      (our Cuttlefish drm_hwcomposer has both), and info.txt's compositor lines (per-layer composition, the GPU's
      share of the pixel work, refused framebuffers). QEMU: works (notes/FINDINGS.md, "Overlay planes"); the gain
-     needs the Duet. `build/out/archive/gbos-duet-usb-20261208-boot15.img.zst`, sha256 `67e9f59d…99cbdcfa`, sources
-     at `7bdfffd` plus the docs; briefing `build/out/briefing-boot15.md` (fill in COMMIT; send after boot 14's
-     logs). Once the tree has moved on, an installer for a validated boot 14 needs the tree back at `b6456b6`
-     first (its guard and KERN-A come from it); for boot 15, at this commit.
+     needs the Duet. `build/out/archive/gbos-duet-usb-20261209-boot15.img.zst`, sha256 `c94d1f53…71b81fcc`, sources
+     at `9ad7ec4` (rebuilt Dec 9 on the new boot 14, with USB host; warm QEMU check: generic backend, 0 failed
+     commits, 0 refused framebuffers, UsbService and the power HAL up, 0 crashes); briefing `build/out/briefing-boot15.md` (fill in COMMIT; send after boot 14's
+     logs). An installer for a validated boot 14 builds from `9ad7ec4` with `GBOS_HWC=client`; for boot 15, from
+     the same tree without it (the switch goes once 15's planes work on the Duet).
   4. Hardware video decoding (COMPAT #35): a large job.
   A real thermal HAL and SVS save heat and power, not time: after those.
 - [ ] (Boot 13 image.) The Cell Broadcast apps are removed, and AOSP's CellBroadcastLegacyApp with them: no modem. On the Duet they had done no
