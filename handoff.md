@@ -425,7 +425,7 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   service, is fixed in 14). 13b's checks: Tips and Task Manager; Bluetooth's first try again (then drop gbos-bt's
   lower-speed tries); the UART's overrun count in thermal.txt, and whether a key ever repeats by itself (a lost
   key-release); the dexopt result.
-- [ ] **Boot 14 image (rebuilt Dec 9; not sent: after 13b's logs):** `build/out/archive/gbos-duet-usb-20261209-boot14.img.zst`,
+- [ ] **Boot 14 image (rebuilt Dec 9; sent Dec 9 after 13b's logs, update command at `59623bc`):** `build/out/archive/gbos-duet-usb-20261209-boot14.img.zst`,
   sha256 `875f17b8…f58f1a463`, sources at `9ad7ec4` built with `GBOS_HWC=client` (the drm_hwcomposer client backend,
   as before; patch 0006 is in its kernel but does nothing without overlay planes), briefing
   `build/out/briefing-boot14.md` (fill in the duet-update.sh commit when sending). New on Dec 9: `android.hardware.usb.host`
