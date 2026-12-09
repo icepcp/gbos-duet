@@ -175,13 +175,10 @@ sudo rm -f $SV/etc/init/hwc3.rc $SV/etc/vintf/manifest/hwc3.xml
 #    kernel accepts framebuffers below 64x64 (kernel/patches/0006: the 42 px status bar). Until boot 14 this was the
 #    "client" backend (everything GPU-composed into one buffer on the primary plane, as ranchu's client mode).
 #    Under QEMU, virtio-gpu has a primary and a cursor plane only, so nearly everything stays client there.
-#    GBOS_HWC=client builds the old way, for boot 14's image (one speed change per boot: 14 is the power HAL, 15 the
-#    planes). Remove the switch once boot 15's planes work on the Duet.
-case ${GBOS_HWC:-generic} in
-  generic) printf 'vendor.hwc.backend_override=generic\nvendor.hwc.drm.scale_with_gpu=true\n' | sudo tee -a $SV/build.prop >/dev/null;;
-  client) echo 'vendor.hwc.backend_override=client' | sudo tee -a $SV/build.prop >/dev/null;;
-  *) echo "GBOS_HWC must be generic or client" >&2; exit 1;;
-esac
+#    Boots 15 and 16 on the Duet: no refused framebuffers, no failed commits, nothing wrong on screen; boot 15's
+#    Bluetooth overruns didn't come back in 16 with the planes on. So the old client backend's build switch
+#    (GBOS_HWC=client, boot 14's image) is gone (Dec 10).
+printf 'vendor.hwc.backend_override=generic\nvendor.hwc.drm.scale_with_gpu=true\n' | sudo tee -a $SV/build.prop >/dev/null
 #    Rescue Party stays off (persist.sys.disable_rescue=true): the emulator's system_ext build.prop sets it.
 #    Without it, a crash loop (a HAL that keeps dying, say) would end in "reboot recovery" + wipe prompt, which on
 #    a Chromebook is just a reboot, and the logs that would show the crash would be lost. The kukui LineageOS

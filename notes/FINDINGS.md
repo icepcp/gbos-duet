@@ -2222,3 +2222,61 @@ Calculator, Contacts, Calendar and a streaming app.
 
 **cpu-thermal:** up to 61 °C.
 
+
+## Boot 16 on the Duet: Task Manager's apps, battery health and CPU temperature work; no overruns (Dec 10)
+
+Logs: `build/duet-logs/boot16-20261210-004022` (git-ignored). The stick's boot 4: Dec 9 16:32:52 UTC (00:32 local, Dec
+10), boot completed at 104.6 s, shut down at 359 s (about 6 minutes). Kernel #12 of Dec 9 09:59 (patch 0007). The user:
+"everything works" (every test in the briefing), with a photo of Task Manager's process list.
+
+**Task Manager and Diagnostics (COMPAT #29, #13).**
+- Task Manager listed the running apps with CPU use, CPU time and memory (the photo: Google Play services 14.7%, 353 MB;
+  SystemUI 165 MB; memory 2.17 GB used, 1.72 GB cached, 268 MB of swap).
+- Android System, Settings Storage, Phone Calls and Fused Location show the same figures (3.50%, 28.19 s, 96.08 MB). All four
+  packages run in system_server (`android:process="system"`), so each row shows that one process. Not a bug. The
+  briefing for later boots shouldn't suggest "End task" on those rows.
+- Diagnostics (`com.google.android.factory.diagnostics`) opened on its battery page and stayed open 2.5 minutes. It
+  loaded `libcpu_diag.so` (its CPU card). No crash.
+- info.txt: the battery reports `state_of_health=88` (charge_full 6169000 of charge_full_design 7000000 µAh; 357 cycles).
+  The thermal HAL is running; `dumpsys thermalservice` lists cpu-thermal (type CPU, 62.6 °C), tboard1 (38 °C), tboard2
+  (34 °C) and the battery (type BATTERY, 33 °C), Thermal Status 0.
+- "Current speed" on the CPU card isn't in the logs; the user's "everything works" covers it. thermal.txt has both clusters
+  at 1989 MHz from minute 2.
+
+**Freezer crash: not reproduced, not fixed.** Task Manager was frozen in the background (`am_freeze` at 00:36:45 local)
+after the user moved on, and didn't crash. The vendor serviceability service was never frozen in this session: Diagnostics,
+in front from 00:36:21, uses it too. Boot 15's crash needs the service frozen while Task Manager still polls it.
+
+**Bluetooth (COMPAT #5): no overruns, with the planes on.**
+- gbos-bt's first try worked (5 of 5 boots with CPU 0's limit).
+- thermal.txt's UART column is empty at every sample to 311 s (boot 15: `oe:2` at 250 s, `oe:5` at 311 s).
+- The kernel log has "Frame reassembly failed (-84)" only during the chip's two setups (firmware download at the baud
+  switch, as in every boot). Boot 15 also had them at 197 s and 224 s, alongside its overruns.
+- No stack abort. The chip's second setup at 110 s is the hand-over from user 0's Bluetooth process to user 10's: user
+  0's ends "cch CEM" (cached, empty) at 00:34:33. Boot 15 had the same hand-over before its abort. Not a crash.
+- **Decision (the rule written in boot 15's section):** none, so the planes don't cause the overruns. The planes stay, and
+  `GBOS_HWC=client` goes. It goes after the eMMC installer is built, because the installer must come from the unchanged
+  boot 16 tree. What made boot 15 lose bytes is unknown, one boot each way. The next image's `rx:` counter tells a busy
+  minute from a lossy one.
+
+**Overlay planes (COMPAT #2).** No visual problems. The compositor probe reports 5 minutes after boot completed (about
+405 s). The session ended at 359 s, so boot 16 has no pixel-work numbers.
+
+**App compilation (COMPAT #34).** Not reached: gbos-dexopt waits 20 minutes. Boot 16 changed system_ext (the procfs
+reader), so the fingerprint changed and artd found the apps' compiled code out of date ("kOatBootImageOutOfDate"). This
+boot ran its apps uncompiled.
+
+**App starts, measured (`wm_activity_launch_time`).** Speed is read from the logs, not from how it feels (the user, Dec 9:
+the stick is too slow to feel changes).
+- Boot 16, about a minute after boot, uncompiled, with Android still verifying apps:
+  - Task Manager: 7.65 s;
+  - Diagnostics' battery page: 7.66 s;
+  - Settings (network page): 12.75 s.
+- Baseline for the eMMC: boot 14, 2.5 hours in, after its compile, both cold starts (`am_proc_start` just before):
+  - Chrome: 2.02 s;
+  - Settings (network page): 3.88 s.
+- Compare cold starts of the same activities, after the compile, in a settled session.
+
+**Heat:** cpu-thermal 40–62 °C, no cooling device left 0.
+
+**0 app crashes, 0 ANRs.**

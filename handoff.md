@@ -473,7 +473,13 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
      Android sees no update between them, the apps 14 compiles stay compiled, and the planes are the only change the
      user can feel. Anything touching system, system_ext or product changes the tag (and throws compiled code away).
   4. Hardware video decoding (COMPAT #35): a large job.
-- [ ] **Boot 16 (after 15): Task Manager's open apps and Diagnostics' battery health and CPU temperature** (the
+- [x] **Boot 16 (Duet, Dec 9 16:32 UTC, 6 minutes; logs `build/duet-logs/boot16-20261210-004022`; FINDINGS "Boot 16 on
+  the Duet"):** the user: "everything works". Task Manager lists the open apps; Diagnostics shows battery health (88%)
+  and the CPU temperature (our thermal HAL); 0 crashes, 0 ANRs; 0 UART overruns with the planes on, so the planes stay
+  and `GBOS_HWC=client` goes (after the installer is built from this tree). The freezer crash wasn't reproduced (not
+  fixed). Too short for the compositor and compile probes. **Next: the eMMC install of exactly this image** (below).
+  The build notes as they were:
+- [x] **Boot 16 (after 15): Task Manager's open apps and Diagnostics' battery health and CPU temperature** (the
   user, Dec 9; COMPAT #29, #13; FINDINGS, "Task Manager's open apps, Diagnostics' battery health..."). In the
   image: mica's procfs reader with mica's SELinux domain (graft.sh, sepolicy/gbos.cil); kernel patch 0007 (sbs
   `state_of_health`); our thermal HAL, `tools/gbos-thermal.c` (vendor.sh step 9c, replaces the example APEX). QEMU

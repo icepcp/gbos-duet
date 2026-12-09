@@ -17,7 +17,7 @@ Everything below runs in ChromeOS's console (VT2) now. Each needs a replacement 
 | `duet-update.sh` (update, keep data) | The installer stick's **Update** mode |
 | Reading GBOS-LOGS (ext4) and uploading the logs | The installer stick's **Copy logs** mode, onto a partition Windows reads |
 | `dd` of `kern-a-permissive.bin` (back to permissive) | The installer stick's **Permissive** mode, or KERN-B on the eMMC |
-| `crossystem` (`dev_boot_usb=1`, set once) | Nothing: the setting lives in the firmware's storage and persists while developer mode stays on (to verify before the wipe) |
+| `crossystem` (`dev_boot_usb=1`, set once) | Nothing: the setting lives in the firmware's storage and persists while developer mode stays on. Verified Dec 10 from the Duet's own firmware log (boot 16's `fwlog-this-boot.txt`): depthcharge keeps vboot's nvdata in the SPI flash's `RW_NVRAM` area ("FMAP: area RW_NVRAM found @ 554000", "Saving nvdata"), not on the eMMC, so the wipe can't reset it |
 | A ChromeOS recovery stick if all else fails | Same: Chromebook Recovery Utility on Windows |
 
 ## The installer stick

@@ -51,11 +51,26 @@ if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
     rm -f $OV; qemu-img create -q -f qcow2 -b $IMG -F raw $OV
   fi
   DRIVE="-drive if=none,id=d0,file=$OV,format=qcow2,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
-  [ "$GUEST" = emmc ] && DRIVE="-device sdhci-pci -drive if=none,id=d0,file=$IMG,format=raw,cache=unsafe -device sd-card,drive=d0"
+  # EMMC_OVERLAY=1: boot the installed image through a throwaway overlay instead (the two-disk tests below).
+  EF="file=$IMG,format=raw"
+  if [ "$GUEST" = emmc ] && [ "${EMMC_OVERLAY:-0}" = 1 ]; then
+    rm -f $O/emmc-test.qcow2; qemu-img create -q -f qcow2 -b $IMG -F raw $O/emmc-test.qcow2; EF="file=$O/emmc-test.qcow2,format=qcow2"; fi
+  [ "$GUEST" = emmc ] && DRIVE="-device sdhci-pci -drive if=none,id=d0,$EF,cache=unsafe -device sd-card,drive=d0"
   # EMMC_BUS=scsi: the same disk on virtio-scsi. QEMU's SD card moves ~5 MB/s (the install took 55 minutes), too
   # slow for Android's first boot to finish (Dec 8: system_server not up after 58 minutes). The sd-card run shows
   # what's eMMC-specific (mmcblk0, the format); this one shows the installed system boots. init finds it by GUID.
-  [ "$GUEST" = emmc ] && [ "${EMMC_BUS:-sd}" = scsi ] && DRIVE="-drive if=none,id=d0,file=$IMG,format=raw,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
+  [ "$GUEST" = emmc ] && [ "${EMMC_BUS:-sd}" = scsi ] && DRIVE="-drive if=none,id=d0,$EF,cache=unsafe -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=d0,bus=scsi0.0"
+  # DISK2=<raw image>: a second disk, behind a throwaway overlay, on DISK2_BUS (sd: QEMU's SD card, mmcblk0 like the
+  # Duet's eMMC; scsi, the default: like a USB stick). After the install both disks carry super, userdata, metadata
+  # and gbos_logs, so: a test stick booted with the installed eMMC inside (GUEST=usb DISK2=<eMMC> DISK2_BUS=sd), and
+  # the eMMC booted with a stick attached (GUEST=emmc DISK2=<stick>). init must take every partition from the disk
+  # it booted, the one holding KERN-A's GUID (androidboot.boot_part_uuid), whichever disk Linux finds first.
+  if [ -n "${DISK2:-}" ]; then
+    rm -f $O/disk2-test.qcow2; qemu-img create -q -f qcow2 -b "$(realpath "$DISK2")" -F raw $O/disk2-test.qcow2
+    D2="-drive if=none,id=d1,file=$O/disk2-test.qcow2,format=qcow2,cache=unsafe"
+    if [ "${DISK2_BUS:-scsi}" = sd ]; then DRIVE="$DRIVE -device sdhci-pci $D2 -device sd-card,drive=d1"
+    else DRIVE="$DRIVE $D2 -device virtio-scsi-device,id=scsi1 -device scsi-hd,drive=d1,bus=scsi1.0"; fi
+  fi
 fi
 R=${QRUN:-$O}; mkdir -p $R; rm -f $R/serial.sock $R/mon.sock $R/clean-stop
 exec qemu-system-aarch64 -M virt,gic-version=3 -accel tcg,thread=multi -cpu ${CPU:-cortex-a72} -smp ${SMP:-$(nproc)} -m ${MEM:-4096} \
