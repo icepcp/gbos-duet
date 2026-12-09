@@ -556,7 +556,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   to boot 16's partitions; the two-disk boots pass under QEMU both ways; `dev_boot_usb` is in the SPI flash (FINDINGS,
   "Two disks"). Briefing `build/out/briefing-emmc16.md` (no repo command in it), **sent Dec 10** after the advisor's
   review: a Windows download check first (step 0), the installer's no-menu fallback, no sleep yet, the speed test after
-  a restart. After the install: the user's logs
+  a restart. **First run on the Duet (Dec 10):** booted, menu and keys work; stopped at the payload check
+  (PAYLOAD-SUPER doesn't match; nothing written). The archive is right. Waiting for the user's ChromeOS-side hash of
+  the stick (`build/out/briefing-emmc16-check.md`, FINDINGS "The installer's first run on the Duet"). After the install: the user's logs
   come through the installer's Copy logs onto its exFAT partition (Windows); compare Chrome's and Settings' cold starts
   after the compile with the stick's (2.02 s, 3.88 s, boot 14). The next live image (boot 17) builds from the current
   tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter.
