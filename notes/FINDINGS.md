@@ -2162,12 +2162,26 @@ Calculator, Contacts, Calendar and a streaming app.
 - Pixel operations: TOTAL 59.5 G units, GPU 54.3 G, so the display controller did 8.8% ("composition efficiency"
   0.0876). Boot 14 (client backend): GPU 100%.
 - SurfaceFlinger's layers at the 5-minute probe: 1 DEVICE, 6 CLIENT.
-- The kukui port's 91% GPU figure was measured on its launcher, with no desktop windows. Here the windows' rounded corners
-  and shadows (composed by SurfaceFlinger on the GPU) most likely keep the app layers CLIENT. Not checked: the probe
-  records only the counts. A later image's probe should record each layer's name, composition type and (from
-  SurfaceFlinger's dump) whether it has rounded corners, a shadow, or blur.
+- Why do most layers stay CLIENT? Not known: the probe records only the counts. Two suspects:
+  1. **Rotation.** The panel scans out portrait and SurfaceFlinger turns the picture by 270° (vendor.sh's touch note).
+     MT8183's OVL planes can't rotate, so drm_hwcomposer can put a layer on a plane only if its net transform is 0. Apps
+     that pre-rotate their buffers from the transform hint would have a net 0; the rest wouldn't.
+  2. **Window decoration.** Rounded corners, shadows and blur are composed by SurfaceFlinger on the GPU. But WM Shell
+     logged the tasks as fullscreen ("Fullscreen Task Vanished", "Added fullscreen task"), and fullscreen tasks normally
+     have neither.
+
+  A later image's probe should record, for each layer from SurfaceFlinger's dump: its name, composition type,
+  transform, and corner radius, shadow and blur.
 - Verdict: works, no visual problems, a small gain. Kept in boot 16. `GBOS_HWC=client` stays as a build switch until
   boot 16 shows whether the planes are behind the Bluetooth overruns below.
+- **Decision rule for boot 16's logs** (written before reading them):
+  - **Overruns again** (any `oe` in thermal.txt's UART column): the next image is boot 16 rebuilt with
+    `GBOS_HWC=client`, a single-variable A/B. That comes before any IRQ-affinity or DMA work, since it's only a build
+    switch.
+  - **None:** boot 15's 5 were noise. Drop the `client` switch (the remove-fallbacks rule).
+  - **The confound:** overruns scale with received traffic, and boot 15's abort came from an LE-scan burst. Boot 16's
+    UART column has no byte count, so a quiet session and a scan-heavy one look alike. vendor.sh now adds `rx:` (bytes
+    since the port's last open) to the column, from the next image built.
 
 **Bluetooth (COMPAT #5).**
 - gbos-bt's first try worked (4 of 4 boots with CPU 0's limit).

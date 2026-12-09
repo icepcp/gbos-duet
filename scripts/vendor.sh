@@ -727,7 +727,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
 # the columns. Shows whether, and when, the Duet throttles in real use.
 ( z=$(ls -d /sys/class/thermal/thermal_zone* 2>/dev/null); c=$(ls -d /sys/class/thermal/cooling_device* 2>/dev/null)
   f=$(ls -d /sys/devices/system/cpu/cpufreq/policy* 2>/dev/null); b=$(ls /sys/class/power_supply/*/temp 2>/dev/null | head -1)
-  { echo "Once a minute: uptime (s) | thermal zones (°C) | CPU clusters (MHz) | cooling devices (state) | battery (°C) | Bluetooth UART errors (oe: overruns, fe: framing; since its last open)"
+  { echo "Once a minute: uptime (s) | thermal zones (°C) | CPU clusters (MHz) | cooling devices (state) | battery (°C) | Bluetooth UART (rx: bytes received, oe: overruns, fe: framing; all since its last open)"
     echo "columns: | $(for d in $z; do printf '%s ' "$(cat $d/type)"; done)| $(for d in $f; do printf '%s ' ${d##*/}; done)| $(for d in $c; do printf '%s ' "$(cat $d/type)"; done)| ${b:-none}"
   } > $D/thermal.txt
   while :; do
@@ -735,7 +735,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     l="$l |"; for d in $f; do l="$l $(( $(cat $d/scaling_cur_freq 2>/dev/null || echo 0) / 1000 ))"; done
     l="$l |"; for d in $c; do l="$l $(cat $d/cur_state 2>/dev/null || echo -)"; done
     [ -n "$b" ] && l="$l | $(( ($(cat $b 2>/dev/null || echo 0) + 5) / 10 ))"
-    l="$l | $(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(oe|fe|brk):[0-9]+' | tr '\n' ' ')"
+    # rx too (boot 15): overruns scale with the traffic, so a quiet session and an LE-scan burst need telling apart
+    l="$l | $(grep -i 'mmio:0x11003000' /proc/tty/driver/serial 2>/dev/null | grep -oE '(rx|oe|fe|brk):[0-9]+' | tr '\n' ' ')"
     echo "$l" >> $D/thermal.txt; sleep 60
   done ) &
 # gbos-bt's tries can outlast boot (up to ~6 minutes): append them once it's done (or after 10 minutes)
