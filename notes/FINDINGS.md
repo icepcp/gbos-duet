@@ -2428,3 +2428,73 @@ Either way, on battery nothing makes Android read the gauge soon after the level
 
 **Correction to the boot 16 audit:** its logcat starts at the RTC's time (Dec 9 16:32) and jumps 8 hours when the
 network time arrives. The logged session was about 7 minutes, not 8 hours; COMPAT is corrected.
+
+## The first start from the eMMC (boot 16e, Dec 10)
+
+Logs: the installer's Copy logs, `build/duet-logs/emmc16-20261210-024131`. One boot, about 22 minutes.
+
+- **Starts and runs from the eMMC.** First start, with /data formatted: SurfaceFlinger "Boot is finished" at 168 s.
+  `mmc0: new HS400 MMC card`, and the eMMC logged no storage errors. Super's four filesystems mount from dm-0..3;
+  metadata is p5 and gbos_logs p7.
+- **Speed: not measured yet.** gbos-dexopt waits 20 minutes, the session ended at ~22, and there was no restart, so
+  the stick-versus-eMMC cold starts still need a session after the compile.
+- **Battery (COMPAT #4), confirmed on the Duet.** `healthd: battery` lines:
+  - on battery: 96, 105 and 157 s at 89%, then nothing until 845 s;
+  - at 845 s, the charger plugged in (`chg=u`): 84%;
+  - on the charger: every 60 s.
+  That is the stale level the user saw. Kernel 0008 sends a uevent on every level change.
+- **Bluetooth (#5):** two stack aborts in LE scanning. `packet/iterator.cc:134 ... NumBytesRemaining() > 0` from
+  `LeAdvertisingReportRawView::GetResponses`: an advertising-report event shorter than it says. With 12
+  `Frame reassembly failed (-84)`, that points to bytes lost on the UART, as boot 15's overruns did. The keyboard
+  kept working; the stack restarts.
+
+## Chrome 159 kills itself at start: no GL fallback without Vulkan (Dec 10)
+
+**The user's report:** after updating Chrome from the Play Store, it crashed.
+
+**Boot 16e's logs:**
+- The image's Chrome 150 (`/product/app/Chrome`) ran fine at 10:26.
+- 159.0.8154.58, installed a few minutes later, died at each of 7 starts with `Fatal signal 5 (SIGTRAP)`, after
+  `[FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:387] GPU process isn't usable. Goodbye.`
+- Its GPU process (`privileged_process0`) was still alive when the browser died, and went down with it.
+- Both versions log the same GPU start-up:
+  1. ANGLE's Vulkan display fails (`Internal Vulkan error (-3)`: the Duet has no Vulkan driver, and its features
+     are withdrawn).
+  2. `trying next display type`: GLES on Mesa.
+  3. `Failed to create and initialize Vulkan implementation` (gpu_init).
+  4. A Landlock rule error for `/data/cache/com.android.chrome`.
+
+So 159 changed what the browser does next, not what the GPU process does.
+
+**Chromium's source at both tags** (`content/browser/gpu/gpu_data_manager_impl_private.cc`, read through a web-fetch
+agent; it had no line numbers):
+- "GPU process isn't usable. Goodbye." is `IntentionallyCrashBrowserForUnusableGpuProcess()`. It's reached from
+  `FallBackToNextGpuMode()` when the fallback-mode stack is empty. On Android that stack never holds SOFTWARE_GL or
+  DISPLAY_COMPOSITOR.
+- **150:** `InitializeGpuModes` pushes HARDWARE_GL unconditionally on Android, then HARDWARE_VULKAN if
+  `IsUsingVulkan()`. `UpdateGpuFeatureInfo` falls back from VULKAN when Vulkan is reported disabled, and lands on
+  GL.
+- **159:**
+  - HARDWARE_GL is pushed only if `supports_gpu_mode_hardware_gl_`, which the constructor sets on Android to
+    `!base::FeatureList::IsEnabled(features::kSkipVulkanBlocklist)`.
+  - `UpdateGpuFeatureInfo` prunes the stack of unsupported context types, then falls back if the current mode is
+    unsupported.
+  - With `kSkipVulkanBlocklist` on, the stack is [VULKAN]. Vulkan reported disabled leaves nothing:
+    "Goodbye", ~30 ms after the GPU process sets up its sandbox, as logged.
+- Where `kSkipVulkanBlocklist` is defined, its feature string and its default weren't found in the files read
+  (content_features, gpu_finch_features, gl_features). Most likely a field trial turns it on for mica's model.
+- The GPU blocklist (`software_rendering_list.json`) has no Android entry matching Mali-G72 / Panfrost / Mesa in
+  either version, so GL itself isn't blocked.
+
+**Fix (graft.sh, gbos-system.rc, Duet only):** at post-fs-data, init writes `/data/local/chrome-command-line`
+(0644) with `_ --disable-features=SkipVulkanBlocklist,Vulkan`.
+- `CommandLineInitUtil` (159) reads `/data/local/<file>` at every start. The `/data/local/tmp` copy is used only
+  for a debug app or an eng/userdebug `Build.TYPE`, and ours is `user`.
+- With both features off, the stack is [GL] and Chrome starts on GL without the failing Vulkan attempt.
+- If the feature string were wrong, Vulkan off alone empties the stack at start: the same crash, nothing worse.
+- Command-line flags override field trials.
+
+**Still to do:**
+- Enforcing (#12) needs apps allowed to read the file. It's created as `system_data_file` under `/data/local`.
+- The file's effect can be checked under QEMU with boot 17's image: chrome://version shows the command line.
+- The Duet result needs 159 installed again.

@@ -127,6 +127,20 @@ on zygote-start
 on zygote-start && property:ro.boot.gbos.adbtcp=1
     setprop persist.sys.usb.config adb
 
+# Chrome's own flags (COMPAT.md #28): Chrome 159 from the Play Store (Dec 10) killed its browser at every start,
+# "[FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc] GPU process isn't usable. Goodbye.", while its GPU
+# process was running fine on GLES (the Mali, Mesa) after ANGLE's Vulkan failed: the Duet has no Vulkan. 150 (the
+# image's) keeps HARDWARE_GL on Android's GPU fallback stack unconditionally; 159 keeps it only while
+# kSkipVulkanBlocklist is off, so with that on (a field trial, likely for mica's model) the stack held Vulkan alone
+# and the first feature update, Vulkan disabled, emptied it. Off here, and Vulkan with it, so Chrome starts on GL
+# straight away. (If the name were wrong, Vulkan off alone leaves an empty stack: the same crash, nothing worse.)
+# Chrome reads /data/local/chrome-command-line at every start, whatever the build type (CommandLineInitUtil: the
+# root-only default path). Init writes it here, not vendor_init: /data/local is core data. Enforcing (#12) will need
+# apps allowed to read it.
+on post-fs-data && property:ro.boot.gbos.target=duet
+    write /data/local/chrome-command-line "_ --disable-features=SkipVulkanBlocklist,Vulkan"
+    chmod 0644 /data/local/chrome-command-line
+
 # Live USB: never enter system suspend. Suspend/resume can power-cycle USB, and the stick holds every partition.
 # (The screen still turns off.) Lift this once the system runs from eMMC and resume is proven.
 on boot && property:ro.boot.gbos.target=duet
