@@ -2757,3 +2757,61 @@ behaviour (Dec 10).
 **Live until the next restart:** `gbos-sleep.sh` from the tree runs from `/data/local/tmp` (root cgroup); it logged
 "sleep allowed: super on /dev/block/mmcblk0p4" and "plugged in: staying awake". Both boot-time locks are released.
 
+
+## Cameras: the plan (Dec 10)
+
+COMPAT #20. The Duet has two cameras: rear `ov8856` (8 MP, 4-lane CSI-2, on `i2c2` at 0x10, with a `dw9768` focus
+motor at 0x0c), front `ov02a10` (2 MP, 1 lane, `i2c4` at 0x3d, mounted at 180°). Mainline has both sensor drivers and
+the focus motor's; 6.12's (and 6.18's) `mt8183-kukui-krane.dtsi` has their power rails and EEPROMs but no sensor,
+SENINF or capture nodes, and no driver for MT8183's camera interface. Two ports exist, both GPL-2.0:
+
+- **github.com/alpha-liu-01/android_device_google_kukui** (commit 815516f, Nov 14; Apache-2.0, kernel parts GPL-2.0),
+  `bringup/camera/` and `docs/camera.md`: SENINF (the CSI-2 receiver) and **CAMSV**, which DMAs the raw Bayer
+  frames to memory without MediaTek's ISP; an MT8183 compatible for the existing `phy-mtk-mipi-csi-0-5` PHY driver;
+  an `ov8856` Bayer-order fix; the subdev streams API switched on in `videodev` (else both sensors land on one CAMSV
+  node); DT nodes for sensors, PHYs, SENINF and two CAMSVs. Their result on krane sku176: both sensors bound, raw
+  frames (rear 1632×1224 GRBG, front 1600×1200 RGGB), then **Android photos and video through libcamera 0.7.1**: the
+  simple pipeline with the software ISP, debayering on the GPU (`DebayerEGL`, ~25 ms a frame, ~31 fps), the camera
+  HAL `camera.libcamera.so` under Lineage's `android.hardware.camera.provider-service.lineage`.
+- **github.com/Tinnci/mt8183-isp50-port** (commit 2471430, Nov 27): ChromeOS 5.10's ISP 5.0 pass 1 + SENINF
+  forward-ported to 6.18, on postmarketOS with libcamera's software ISP. Pass 1 is driven through the SCP
+  (`SCP_IPI_ISP_*`), the coprocessor the video decoder needs too. The colour work is still libcamera's software ISP:
+  MediaTek's pass 2, 3A and tuning live in ChromeOS's closed camera HAL, which no port has.
+
+**Chosen: kukui's CAMSV route**, proven on Android on this exact model, independent of the SCP. Their bug list
+(docs/camera.md) and where each fix lives:
+- in their prebuilt libraries (`device/google/kukui/camera/prebuilt/`, 8 files, 41 MB: `libcamera.so`,
+  `libcamera-base.so`, `camera.libcamera.so`, `ipa_soft_simple.so`, `soft_ipa_proxy`, `libexif`, `libjpeg`, `libyuv`):
+  frame-duration limits reported, "Adjusted" configs accepted, SIGPIPE ignored, the JPEG blob mapped to its full
+  size, zero timestamps replaced, minigbm's two-fd buffers read through `cros_gralloc_handle`, NV12 offsets, R/B swap
+  with libyuv, the magenta-line `floor()` fix;
+- in config we'd copy: `/vendor/etc/libcamera/configuration.yaml` (`software_isp.mode: gpu`), `camera_hal.yaml`
+  (rear = back, front = front, rotation 0), the tuning files `ov8856.yaml`/`ov02a10.yaml` (saturation 1.8),
+  `ro.hardware.camera=libcamera`, `/dev/dma_heap/system` usable by the camera group (their `ueventd.kukui.rc`), the
+  camera features;
+- in their kernel patch: the `mtk_vcodec_enc` `data_offset` fix (recording only).
+
+**What our system lacks for their HAL:** `libcamera_metadata.so` in the vendor (only `/system/lib64` has it; their
+HAL links the platform's copy on purpose: its own copy didn't match the framework's struct), and the provider
+service, which isn't in their repo: it is in their v7 release's vendor (the 1.1 GB zip). Their libcamera links only
+libc, libdl, libm, libEGL and libGLESv2 (libc++ static). Our stack matches theirs where it counts: minigbm gralloc
+(`cros_gralloc_handle`), Mesa EGL, `/dev/dma_heap/system` (no `reserved` heap; they moved off it anyway).
+
+**Steps:**
+1. Kernel (boot 19): their SENINF/CAMSV drivers and `kernel-camera.patch` onto ACK 6.12 (6.18 → 6.12: the
+   pad-based `v4l2_get_link_freq()` goes back to the control-handler form; check the PHY driver and the streams
+   API in 6.12), sensors and focus motor on, DT nodes rebased onto 6.12's krane dts, and
+   `bringup/kernel/dw9768-power-while-streaming.patch`. info.txt lists the i2c clients, `/dev/v4l-subdev*`, the
+   video4linux names and the media graph, so the probe result needs no one at the Duet.
+2. HAL live over the tunnel first (as with gbos-charge): the prebuilts, the provider from the v7 zip and a vendor
+   copy of `libcamera_metadata.so`, run from `/data/local/tmp` or bind-mounted; `scripts/symcheck.py` against our
+   vendor first; the provider's camera AIDL version against the system's compatibility matrix. Into `vendor.sh`
+   (fetched by `sources.sh`, pinned by sha256, never committed) once photos work.
+3. Scope of the first version: preview and photos on both cameras, fixed focus. Recording (the encoder, codec2,
+   `media_profiles_V1_0.xml`) comes with hardware video decode (COMPAT #19, #35), which needs the same codec2 work.
+
+**Also in their tree, for the animation speed (FINDINGS "Animation speed, boot 17"):**
+`patches/external_drm_hwcomposer_mdp3_rotation.patch` (32 KB) teaches drm_hwcomposer to rotate 90°/270° layers with
+the MDP3 rotator (a V4L2 mem-to-mem device) before scan-out, so they stop falling back to the GPU
+(`IsClientLayer`: `rotate90 && !CanPreRotate`); `patches/frameworks_base_hwui_gl_prerotation.patch` (15 KB) is the
+HWUI side. Our drm_hwcomposer is Cuttlefish's prebuilt APEX, so using the first means building drm_hwcomposer.

@@ -614,8 +614,15 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   **Sleep tested live (Dec 10, 09:05 UTC): works** (FINDINGS "Sleep: the first suspends"; COMPAT #7). Deep suspend on
   battery, woken by the power key; the Bluetooth keyboard can't wake it. Plugged in: stay awake while the project runs,
   then sleep like ChromeOS (the user). Live now: both boot-time wake locks released, the tree's `gbos-sleep.sh` running
-  from `/data/local/tmp` in the root cgroup. Next: build boot 18 (sleep, charge limit, mDNS rule, cpusets) and its
-  QEMU check.
+  from `/data/local/tmp` in the root cgroup.
+  **Boot 18 built and QEMU-checked (Dec 10, 09:35 UTC):** `build/out/archive/gbos-duet-installer-20261210-boot18.img.zst`,
+  sha256 `eb438eda…bebabc` (`build/boot18-build.log`, 7.5 min). QEMU (GUEST=usb, data kept, permissive, adb through the
+  tunnel on 15556): the charge service registers at boot and Settings reaches it ("charge limit 80-80%", the EC call
+  fails there: no EC); the `_adb` rule is in oem_out (v4 and v6); gbos-sleep says "not a Duet", only gbos-no-suspend
+  held; the three cpusets are 0-3; no crashes, no tombstones. The QEMU main log buffer is 256 KB and rotates within
+  minutes: look for a service's boot lines early, or retrigger them. After the user installs it: `gbos-charge get` and
+  `logcat -s gbos-charge` (the boot restore should send 80-80), gbos-sleep's lines, the `_adb` rule, the cpusets, then
+  the info.txt sleep block. **Next: cameras (boot 19)**, kukui's CAMSV route: see FINDINGS "Cameras: the plan".
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
