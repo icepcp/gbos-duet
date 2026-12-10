@@ -279,6 +279,10 @@ on early-boot && property:ro.boot.gbos.target=duet
     # First, the UART interrupt's CPU out of deep idle (gbos-bt.sh qos, below), so the boot's own setup has it too
     exec u:r:su:s0 -- /vendor/bin/gbos-bt.sh qos
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
+    # Cameras (COMPAT #20; kernel patches 0009-0011): the CSI-RX PHY, SENINF, CAMSV, the two sensors and the focus
+    # motor. In the background: a sensor that doesn't answer on I2C mustn't hold up boot. Modules, so a fixed driver
+    # can be tried live (rmmod, insmod) without a new image.
+    exec_background u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos phy_mtk_mipi_csi_0_5 mtk_seninf mtk_camsv ov8856 ov02a10 dw9768
     # Watch the controller's first power-on; retry it at lower speeds if it fails; give it the VPD's address if
     # btqca leaves it unconfigured (gbos-bt.sh, below)
     start gbos-bt
@@ -835,6 +839,15 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "gbos-sleep: $(logcat -d -s gbos-sleep 2>/dev/null | grep -v '^-' | tail -3 | cut -c19- | tr '\n' ';')"
     echo "Last wake-up: $(dmesg | grep -E 'PM: suspend exit|PM: Wakeup|wakeup source|resume' | tail -3 | tr '\n' ';')"
     echo "CPU sets: $(for g in top-app foreground background system-background restricted; do printf '%s=%s ' $g $(cat /dev/cpuset/$g/cpus); done)"
+  } >> $D/info.txt ) &
+# Cameras (COMPAT #20), 2 minutes after boot completed: which modules loaded, the I2C clients that bound (rear ov8856
+# 2-0010 and its focus motor 2-000c, front ov02a10 4-003d), the V4L2 and media nodes, and the drivers' kernel lines.
+( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; sleep 120
+  { echo; echo "Cameras (at $(up) s): modules [$(grep -oE '^(phy_mtk_mipi_csi_0_5|mtk_seninf|mtk_camsv|ov8856|ov02a10|dw9768) ' /proc/modules | tr -d '\n')]"
+    for c in 2-0010 2-000c 4-003d; do echo "  i2c $c: $(cat /sys/bus/i2c/devices/$c/name 2>/dev/null || echo absent) driver=$(basename $(readlink /sys/bus/i2c/devices/$c/driver 2>/dev/null) 2>/dev/null)"; done
+    for v in /sys/class/video4linux/*; do [ -e $v ] && echo "  $(basename $v): $(cat $v/name)"; done
+    echo "  media: $(ls /dev/media* /dev/v4l-subdev* 2>/dev/null | tr '\n' ' ')"
+    dmesg | grep -iE 'seninf|camsv|ov8856|ov02a10|dw9768|csi-rx|1a04|1a05' | tail -25 | sed 's/^/  /'
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }
