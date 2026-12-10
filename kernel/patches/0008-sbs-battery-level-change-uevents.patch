@@ -1,0 +1,131 @@
+power: supply: sbs-battery: send a uevent when the charge level changes
+
+The gauge never reports a level change: the driver calls power_supply_changed() only for a status change
+after an external power change, an SMBus alert or the detect GPIO. Android's health HAL updates the level
+on power_supply uevents and on its own timers; on battery the timer can be held off for many minutes
+(the user, Dec 10: the status bar said 89%, and the moment the charger went in it said 84%: the
+charger's uevent made the HAL read the gauge). Phone fuel gauges send a uevent per percent.
+
+A freezable delayed work reads RelativeStateOfCharge and the status every level_poll_ms (module
+parameter, 30 s by default, 0 off) and calls power_supply_changed() when either moved. It's registered
+after the power supply, so devm cancels it before the supply goes; resume queues it at once.
+
+gbos-duet's own change (the Duet's SBS battery sits behind the ChromeOS EC's I2C tunnel). Applies after
+0003 and 0007.
+
+--- a/drivers/power/supply/sbs-battery.c
++++ b/drivers/power/supply/sbs-battery.c
+@@ -212,6 +212,9 @@
+ 	u32				i2c_retry_count;
+ 	u32				poll_retry_count;
+ 	struct delayed_work		work;
++	struct delayed_work		level_work;
++	int				last_level;
++	int				last_level_status;
+ 	struct mutex			mode_lock;
+ 	u32				flags;
+ 	int				technology;
+@@ -241,6 +244,7 @@
+ }
+ 
+ static bool force_load;
++static unsigned int level_poll_ms = 30000;
+ 
+ static int sbs_read_word_data(struct i2c_client *client, u8 address);
+ static int sbs_write_word_data(struct i2c_client *client, u8 address, u16 value);
+@@ -1112,6 +1116,50 @@
+ 	}
+ }
+ 
++/*
++ * The gauge never says when its charge level moves: this driver calls
++ * power_supply_changed() only for a status change after an external power
++ * change, an SMBus alert or the detect GPIO. Android's health HAL updates the
++ * level on power_supply uevents and on its own timers, and on battery its timer
++ * can be held off by other work for many minutes: the status bar showed 89%
++ * while the battery was at 84%, and jumped when the charger's uevent came.
++ * So read the level (and status) every level_poll_ms and send a uevent when
++ * either changed, as phone fuel gauges do. Freezable: it doesn't run while the
++ * system sleeps, and resume checks at once.
++ */
++static void sbs_level_work(struct work_struct *work)
++{
++	struct sbs_info *chip = container_of(to_delayed_work(work),
++					     struct sbs_info, level_work);
++	unsigned int ms = READ_ONCE(level_poll_ms);
++	int level, status;
++
++	if (!ms)
++		goto again; /* off: look again later, in case it's turned back on */
++
++	level = sbs_read_word_data(chip->client, sbs_data[REG_CAPACITY].addr);
++	status = sbs_read_word_data(chip->client, sbs_data[REG_STATUS].addr);
++	if (level < 0 || status < 0)
++		goto again;
++
++	if (status & BATTERY_FULL_CHARGED)
++		status = POWER_SUPPLY_STATUS_FULL;
++	else if (status & BATTERY_DISCHARGING)
++		status = POWER_SUPPLY_STATUS_DISCHARGING;
++	else
++		status = POWER_SUPPLY_STATUS_CHARGING;
++	sbs_status_correct(chip->client, &status);
++
++	if (level != chip->last_level || status != chip->last_level_status) {
++		chip->last_level = level;
++		chip->last_level_status = status;
++		power_supply_changed(chip->power_supply);
++	}
++again:
++	queue_delayed_work(system_freezable_power_efficient_wq,
++			   &chip->level_work, msecs_to_jiffies(ms ? ms : 10000));
++}
++
+ static const struct power_supply_desc sbs_default_desc = {
+ 	.type = POWER_SUPPLY_TYPE_BATTERY,
+ 	.properties = sbs_properties,
+@@ -1242,6 +1290,16 @@
+ 		return dev_err_probe(&client->dev, PTR_ERR(chip->power_supply),
+ 				     "Failed to register power supply\n");
+ 
++	/* after the supply's registration, so devm cancels it before unregistering */
++	chip->last_level = -1;
++	chip->last_level_status = POWER_SUPPLY_STATUS_UNKNOWN;
++	rc = devm_delayed_work_autocancel(&client->dev, &chip->level_work,
++					  sbs_level_work);
++	if (rc)
++		return rc;
++	queue_delayed_work(system_freezable_power_efficient_wq,
++			   &chip->level_work, msecs_to_jiffies(level_poll_ms ?: 10000));
++
+ 	if (!chip->gpio_detect)
+ 		goto out;
+ 
+@@ -1289,7 +1347,16 @@
+ 	return 0;
+ }
+ 
+-static SIMPLE_DEV_PM_OPS(sbs_pm_ops, sbs_suspend, NULL);
++static int sbs_resume(struct device *dev)
++{
++	struct sbs_info *chip = i2c_get_clientdata(to_i2c_client(dev));
++
++	/* the level has likely moved while asleep: check as soon as tasks thaw */
++	mod_delayed_work(system_freezable_power_efficient_wq, &chip->level_work, 0);
++	return 0;
++}
++
++static SIMPLE_DEV_PM_OPS(sbs_pm_ops, sbs_suspend, sbs_resume);
+ #define SBS_PM_OPS (&sbs_pm_ops)
+ 
+ #else
+@@ -1333,6 +1400,9 @@
+ MODULE_DESCRIPTION("SBS battery monitor driver");
+ MODULE_LICENSE("GPL");
+ 
++module_param(level_poll_ms, uint, 0644);
++MODULE_PARM_DESC(level_poll_ms,
++		 "How often to check the charge level and send a uevent when it changed, in ms (0: off)");
+ module_param(force_load, bool, 0444);
+ MODULE_PARM_DESC(force_load,
+ 		 "Attempt to load the driver even if no battery is connected");

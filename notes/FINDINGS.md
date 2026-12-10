@@ -2394,3 +2394,37 @@ Windows doesn't mount the old ext4 partitions, and Rufus dismounts the drive's v
 image. The installer's payload check passed, and the install ran to "install: done". This also confirms that the
 installer's reads on the Duet are sound: 9.3 GB were read twice (the check, then the writes and their read-back), with
 no mismatch.
+
+## The battery level updates late on battery (Dec 10, the eMMC)
+
+**The report (the user, Googlebook on the eMMC):** the status bar said 89% after a few minutes of use. When the
+charger went in, it said 84% at once.
+
+**Cause: the gauge's driver never reports a level change.** In `sbs-battery`, `power_supply_changed()` is called only
+in three cases:
+- in `sbs_delayed_work`, when the status flips within `poll_retry_count` seconds of an external power change;
+- on an SMBus alert;
+- on the detect GPIO.
+
+Android's health HAL (`android.hardware.health-service.example`; HealthLoop) updates the level on power_supply
+uevents, and otherwise on its own timers:
+- On the charger, a 60 s wake alarm. Boot 16's kernel log, all of it on the charger: `healthd: battery l=` every 60 s.
+- On battery, a 10-minute wake alarm, plus a 60 s epoll timeout while awake. In AOSP's HealthLoop, as I remember it,
+  the timeout runs the periodic update only when no other event arrived, and binder calls into the HAL are events.
+
+Either way, on battery nothing makes Android read the gauge soon after the level drops. The charger's own driver
+(`cros-usbpd-charger`) does send a uevent when the charger goes in, which is the jump the user saw.
+
+**Fix, kernel patch 0008:**
+- A freezable delayed work reads RelativeStateOfCharge (0x0D) and the status every `level_poll_ms` (30 s;
+  `sbs_battery.level_poll_ms` on the command line or in `/sys/module/sbs_battery/parameters/`; 0 turns it off).
+- It calls `power_supply_changed()` when either value moved. The uevent makes the HAL read the gauge and notify
+  BatteryService.
+- It's registered after the power supply, so devm cancels it before the supply goes away. Resume queues it at once:
+  ready for sleep, #7.
+- The cost: two SMBus words through the EC every 30 s.
+- It compiles warning-free (W=1). QEMU has no SBS gauge, so the test is on the Duet: unplugged, a `healthd: battery
+  l=` line in the kernel log within 30 s of each change.
+
+**Correction to the boot 16 audit:** its logcat starts at the RTC's time (Dec 9 16:32) and jumps 8 hours when the
+network time arrives. The logged session was about 7 minutes, not 8 hours; COMPAT is corrected.
