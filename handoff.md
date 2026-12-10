@@ -567,8 +567,10 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   come through the installer's Copy logs onto its exFAT partition (Windows); compare Chrome's and Settings' cold starts
   after the compile with the stick's (2.02 s, 3.88 s, boot 14). The next live image (boot 17) builds from the current
   tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter, kernel 0008 (battery level
-  uevents: the level updated late on battery, the user, Dec 10). Chrome crashes since its Play update (Dec 10): logs requested (`build/out/briefing-emmc16-chrome.md`), and
-  they also bring the first eMMC boot and the speed numbers. Boot 17's main item waits on the user: remote access
+  uevents: the level updated late on battery, the user, Dec 10). Boot 16e (first eMMC start, Dec 10, `build/duet-logs/emmc16-20261210-024131`): starts from the eMMC; the battery gap
+  confirmed; Chrome 159 dies at start (no GL fallback without Vulkan, `kSkipVulkanBlocklist`): fixed in the tree by
+  init writing `/data/local/chrome-command-line` (graft.sh; check chrome://version under QEMU when boot 17 is built).
+  Speed after the compile still unmeasured (no restart yet). Two Bluetooth aborts on a cut-short LE report (UART). Boot 17's main item waits on the user: remote access
   (secure adb over an outgoing SSH tunnel to this VM; asked Dec 10, with the VM's SSH hardening) or sleep.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
