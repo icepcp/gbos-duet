@@ -65,8 +65,8 @@ sudo grep -q '^on sys-boot-completed-set && property:ro.boot.gbos.adbtcp=1$' $SV
 #    rendered scene), UWB, Thread, a context hub, a vibrator, and a compass, barometer, thermometer, humidity and
 #    proximity sensor. Remove the simulations, and take every missing feature off the list in one Duet file
 #    (unavailable-feature wins whichever file declared it). Kept: the accelerometer, gyroscope and light sensor the
-#    Duet has behind its EC (no sensors HAL yet: COMPAT #8). Its two cameras have no driver yet (COMPAT #20): when
-#    they, or USB webcams, get one, the camera features come back with it. No Vulkan either (step 1): the four
+#    Duet has behind its EC (no sensors HAL yet: COMPAT #8). Its two cameras (COMPAT #20) are declared by step 9f
+#    (camera, camera.any, camera.front); not autofocus (fixed focus for now), flash, external or the capabilities. No Vulkan either (step 1): the four
 #    Vulkan features go too, so apps take their GLES path. Under QEMU, ANGLE still uses SwiftShader Vulkan inside
 #    the GLES driver, which needs no feature.
 sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV/etc/permissions/android.hardware.fingerprint.prebuilt.xml \
@@ -82,7 +82,7 @@ sudo rm -f $SV/bin/hw/android.hardware.biometrics.fingerprint-service.ranchu $SV
 { echo '<?xml version="1.0" encoding="utf-8"?>'
   echo '<!-- gbos-duet (scripts/vendor.sh step 3b): hardware the Lenovo Duet does not have, or has without a driver yet. -->'
   echo '<permissions>'
-  for f in fingerprint camera camera.any camera.autofocus camera.flash camera.front camera.external camera.level.full \
+  for f in fingerprint camera.autofocus camera.flash camera.external camera.level.full \
            camera.capability.manual_post_processing camera.capability.manual_sensor camera.capability.raw camera.concurrent \
            sensor.compass sensor.barometer sensor.ambient_temperature sensor.relative_humidity sensor.proximity \
            uwb thread_network context_hub vulkan.level vulkan.version vulkan.compute; do echo "    <unavailable-feature name=\"android.hardware.$f\" />"; done
@@ -279,10 +279,9 @@ on early-boot && property:ro.boot.gbos.target=duet
     # First, the UART interrupt's CPU out of deep idle (gbos-bt.sh qos, below), so the boot's own setup has it too
     exec u:r:su:s0 -- /vendor/bin/gbos-bt.sh qos
     exec u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos hci_uart
-    # Cameras (COMPAT #20; kernel patches 0009-0011): the CSI-RX PHY, SENINF, CAMSV, the two sensors and the focus
-    # motor. In the background: a sensor that doesn't answer on I2C mustn't hold up boot. Modules, so a fixed driver
-    # can be tried live (rmmod, insmod) without a new image.
-    exec_background u:r:su:s0 -- /system/bin/modprobe -a -d /vendor/lib/modules/gbos phy_mtk_mipi_csi_0_5 mtk_seninf mtk_camsv ov8856 ov02a10 dw9768
+    # Cameras (COMPAT #20; kernel patches 0009-0011, step 9f): load the drivers and, on a real Duet, wait for both
+    # sensors to bind, before class hal starts the camera provider: libcamera looks for cameras once, when it starts.
+    exec u:r:su:s0 -- /vendor/bin/gbos-camera.sh
     # Watch the controller's first power-on; retry it at lower speeds if it fails; give it the VPD's address if
     # btqca leaves it unconfigured (gbos-bt.sh, below)
     start gbos-bt
@@ -847,6 +846,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     for c in 2-0010 2-000c 4-003d; do echo "  i2c $c: $(cat /sys/bus/i2c/devices/$c/name 2>/dev/null || echo absent) driver=$(basename $(readlink /sys/bus/i2c/devices/$c/driver 2>/dev/null) 2>/dev/null)"; done
     for v in /sys/class/video4linux/*; do [ -e $v ] && echo "  $(basename $v): $(cat $v/name)"; done
     echo "  media: $(ls /dev/media* /dev/v4l-subdev* 2>/dev/null | tr '\n' ' ')"
+    echo "  gbos-camera: $(getprop vendor.gbos.camera); provider: $(getprop init.svc.vendor.camera.provider)"
+    dumpsys media.camera 2>/dev/null | grep -E 'Number of camera devices|Device [0-9]+ is|Facing|ERROR' | head -8 | sed 's/^/  /'
     dmesg | grep -iE 'seninf|camsv|ov8856|ov02a10|dw9768|csi-rx|1a04|1a05' | tail -25 | sed 's/^/  /'
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
@@ -1091,6 +1092,76 @@ sudo tee $SV/etc/vintf/manifest/com.android.desktop.power.charge_control.gbos.xm
     </hal>
 </manifest>
 EOF
+
+# 9f. Cameras (COMPAT #20; notes/FINDINGS.md "Cameras: the plan"): the kukui LineageOS port's camera stack from their v7
+#    vendor (step 9's image): libcamera 0.7.1 (LGPL-2.1) with their Android HAL (camera.libcamera.so), the simple
+#    pipeline's software ISP on the GPU (configuration.yaml: mode gpu), its IPA module and proxy, the sensors' tuning
+#    files, and Lineage's AIDL camera provider (Apache-2.0) with its device library and the V1 camera interfaces it
+#    was built against (the system's compatibility matrices take provider 1-4). The kernel side: patches 0009-0011,
+#    loaded by gbos-camera.sh (below). Same files as their repo's camera/prebuilt (sha256 compared, Dec 10).
+#    Checked on the host (Dec 10): ARMv8.0-clean (isa_realhits: 0 each), every symbol resolves against our vendor, the
+#    LLNDK and bionic (symcheck.py). Not taken from them: libcamera_metadata (LLNDK on Android 17: the platform's copy,
+#    which their HAL was fixed to use), libexif, libjpeg, libyuv, libhardware (ours resolve).
+#    The provider runs as cameraserver, so the V4L2 and media nodes go to group camera (kukui's ueventd rules), and the
+#    system DMA heap opens read-write for libcamera's buffers.
+K=/mnt/kukui/vendor
+for l in android.hardware.camera.provider-V1-ndk.so android.hardware.camera.device-V1-ndk.so \
+         android.hardware.camera.metadata-V1-ndk.so camera.device-impl.lineage.so libcamera.so libcamera-base.so; do
+  [ ! -e $SV/lib64/$l ] || { echo "camera: $l is in our vendor already: check it's the same ABI" >&2; exit 1; }
+  sudo install -m 644 -o root -g root $K/lib64/$l $SV/lib64/$l; done
+sudo install -d -m 755 -o root -g 2000 $SV/lib64/libcamera $SV/lib64/libcamera/ipa $SV/bin/libcamera $SV/etc/libcamera \
+  $SV/share $SV/share/libcamera $SV/share/libcamera/ipa $SV/share/libcamera/ipa/simple
+sudo install -m 644 -o root -g root $K/lib64/hw/camera.libcamera.so $SV/lib64/hw/
+sudo install -m 644 -o root -g root $K/lib64/libcamera/ipa/ipa_soft_simple.so $SV/lib64/libcamera/ipa/
+sudo install -m 755 -o root -g 2000 $K/bin/libcamera/soft_ipa_proxy $SV/bin/libcamera/
+sudo install -m 755 -o root -g 2000 $K/bin/hw/android.hardware.camera.provider-service.lineage $SV/bin/hw/
+sudo install -m 644 -o root -g root $K/etc/libcamera/camera_hal.yaml $K/etc/libcamera/configuration.yaml $SV/etc/libcamera/
+sudo install -m 644 -o root -g root $K/share/libcamera/ipa/simple/ov8856.yaml $K/share/libcamera/ipa/simple/ov02a10.yaml \
+  $K/share/libcamera/ipa/simple/uncalibrated.yaml $SV/share/libcamera/ipa/simple/
+sudo install -m 644 -o root -g root $K/etc/permissions/android.hardware.camera.xml $K/etc/permissions/android.hardware.camera.front.xml \
+  $SV/etc/permissions/
+sudo install -m 644 -o root -g root $K/etc/vintf/manifest/android.hardware.camera.provider-service.lineage.xml $SV/etc/vintf/manifest/
+# camera_hal.yaml names the sensors by device-tree path; ours are the same nodes (patch 0011)
+sudo grep -q '"/base/soc/i2c@11009000/camera@10"' $SV/etc/libcamera/camera_hal.yaml
+#    Their .rc, with a domain (the file's label has none) and the IPA proxy's path (kukui exports it globally from
+#    init.kukui.rc; libcamera's compiled-in path is /vendor/libexec/libcamera).
+sudo tee $SV/etc/init/android.hardware.camera.provider-service.lineage.rc >/dev/null <<'EOF'
+# gbos-duet: the kukui LineageOS port's camera provider (scripts/vendor.sh, step 9f)
+service vendor.camera.provider /vendor/bin/hw/android.hardware.camera.provider-service.lineage
+    interface aidl android.hardware.camera.provider.ICameraProvider/internal/0
+    class hal
+    user cameraserver
+    group audio camera input drmrpc usb
+    ioprio rt 4
+    capabilities SYS_NICE
+    task_profiles CameraServiceCapacity MaxPerformance
+    setenv LIBCAMERA_IPA_PROXY_PATH /vendor/bin/libcamera
+    seclabel u:r:hal_camera_default:s0
+EOF
+echo "ro.hardware.camera=libcamera" | sudo tee -a $SV/build.prop >/dev/null
+printf '%-60s %s\n' "/dev/video*" "0660   media      camera" "/dev/media*" "0660   media      camera" \
+  "/dev/v4l-subdev*" "0660   media      camera" "/dev/dma_heap/system" "0666   system     system" | sudo tee -a $SV/etc/ueventd.rc >/dev/null
+#    gbos-camera.sh (gbos.rc, early-boot, synchronous): load the camera drivers, then on a real Duet wait up to 10 s
+#    for the sensors to bind, so the provider (class hal, started after early-boot) finds them. The Duet's boot time
+#    doesn't matter (COMPAT #23); QEMU and other machines skip the wait. Result: logcat tag gbos-camera and
+#    vendor.gbos.camera (info.txt).
+sudo tee $SV/bin/gbos-camera.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: camera drivers, before the camera provider starts (scripts/vendor.sh, step 9f; COMPAT #20)
+log() { /system/bin/log -t gbos-camera -p i "$*"; }
+/system/bin/modprobe -a -d /vendor/lib/modules/gbos phy_mtk_mipi_csi_0_5 mtk_seninf mtk_camsv ov8856 ov02a10 dw9768 ||
+  log "modprobe failed: $?"
+if ! tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q 'google,krane'; then
+  log "not a Duet: no wait"; setprop vendor.gbos.camera "not a Duet"; exit 0
+fi
+bound() { [ -e /sys/bus/i2c/devices/$1/driver ]; }
+i=0
+while [ $i -lt 40 ] && ! { bound 2-0010 && bound 4-003d; }; do sleep 0.25; i=$((i + 1)); done
+r="rear $(bound 2-0010 && echo bound || echo missing), front $(bound 4-003d && echo bound || echo missing), focus $(bound 2-000c && echo bound || echo missing), $(ls /dev/v4l-subdev* 2>/dev/null | wc -l) subdevs, $(ls -d /sys/class/video4linux/video* 2>/dev/null | wc -l) video nodes, after $((i * 250)) ms"
+log "$r"; setprop vendor.gbos.camera "$r"
+exit 0
+EOF
+sudo chmod 755 $SV/bin/gbos-camera.sh
 
 # 9d. Remote access (docs/remote-access.md, COMPAT #1): the Duet holds one SSH connection to the build host and
 #    forwards the host's 127.0.0.1:15555 to its own adbd (127.0.0.1:5555 only, key-checked: graft.sh). The client is

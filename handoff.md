@@ -623,6 +623,21 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   minutes: look for a service's boot lines early, or retrigger them. After the user installs it: `gbos-charge get` and
   `logcat -s gbos-charge` (the boot restore should send 80-80), gbos-sleep's lines, the `_adb` rule, the cpusets, then
   the info.txt sleep block. **Next: cameras (boot 19)**, kukui's CAMSV route: see FINDINGS "Cameras: the plan".
+  **Boot 19 (cameras), Dec 10, in progress:** kernel patches 0009-0011 (SENINF/CAMSV, ov8856/dw9768 fixes, krane DT
+  nodes) and duet.config build the camera drivers as modules. **`kernel/out` now holds the camera kernel: a respin of
+  boot 18 would include it.** vendor.sh step 9f installs kukui's camera stack from `/mnt/kukui/vendor` (the v7 vendor
+  that sources.sh already fetches for Mesa): libcamera + HAL + IPA + proxy, Lineage's AIDL provider with the V1
+  interfaces, configs, tuning, the camera features; ueventd gives video/media/subdev nodes to group camera and the
+  system DMA heap 0666; `gbos-camera.sh` loads the drivers synchronously at early-boot and waits (Duet only, 10 s
+  max) for both sensors to bind, because libcamera enumerates cameras once at provider start and servicemanager can
+  lazy-start a declared provider early. Live iteration once installed: bind-mount a fixed file over its `/vendor`
+  path (check `/proc/<pid>/mountinfo` of the provider), then `setprop ctl.restart vendor.camera.provider`; kernel
+  drivers: rmmod/insmod rebuilt modules (signing isn't enforced). Send boot 19 only after boot 18 is confirmed on the
+  Duet. Still open from earlier: the portrait animation measurement (needs the screen on and unlocked).
+  **Boot 19 built and QEMU-checked (Dec 10, ~10:30 UTC):** `build/out/archive/gbos-duet-installer-20261210-boot19.img.zst`
+  (`.sha256` beside it; `build/boot19-build.log`). Camera modules load, the provider runs (hal_camera_default), 0 devices
+  in QEMU, no crashes; boot 18's checks pass again. Not sent: the user hasn't installed boot 18 yet (the Duet was still
+  on boot 17, tag gab6df512). Write its briefing from briefing-boot18.md once boot 18 is confirmed.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
