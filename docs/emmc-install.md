@@ -12,13 +12,37 @@ Everything below runs in ChromeOS's console (VT2) now. Each needs a replacement 
 
 | Today (ChromeOS VT2) | After the install |
 | --- | --- |
-| Writing sticks with `dd` | The user's Windows PC, with Rufus 4.7+ (it takes `.img.zst`) |
+| Writing sticks with `dd` (unmount first: see "Writing the installer stick from ChromeOS") | The user's Windows PC, with Rufus 4.7+ (it takes `.img.zst`) |
 | Getting images onto the Duet (`scp` into ChromeOS) | Downloaded on Windows, written to a stick there |
 | `duet-update.sh` (update, keep data) | The installer stick's **Update** mode |
 | Reading GBOS-LOGS (ext4) and uploading the logs | The installer stick's **Copy logs** mode, onto a partition Windows reads |
 | `dd` of `kern-a-permissive.bin` (back to permissive) | The installer stick's **Permissive** mode, or KERN-B on the eMMC |
 | `crossystem` (`dev_boot_usb=1`, set once) | Nothing: the setting lives in the firmware's storage and persists while developer mode stays on. Verified Dec 10 from the Duet's own firmware log (boot 16's `fwlog-this-boot.txt`): depthcharge keeps vboot's nvdata in the SPI flash's `RW_NVRAM` area ("FMAP: area RW_NVRAM found @ 554000", "Saving nvdata"), not on the eMMC, so the wipe can't reset it |
 | A ChromeOS recovery stick if all else fails | Same: Chromebook Recovery Utility on Windows |
+
+## Writing the installer stick from ChromeOS
+
+Used while ChromeOS is still on the eMMC (VT2, as `chronos`, only the stick plugged in). **Unmount first, and check.**
+ChromeOS's cros-disks mounts ext2/3/4 on removable drives read-write. A stick that held the live Googlebook image has
+`metadata` and `userdata` as ext4 at 7234 and 7250 MiB. If they're still mounted when `dd` runs, their unmount (at the
+latest at the restart into the installer) writes ext4 bookkeeping into the new PAYLOAD-SUPER. That is what failed the
+first install twice (notes/FINDINGS.md, "The PAYLOAD-SUPER mismatch").
+
+```
+sudo umount /dev/sda?* /media/removable/* 2>/dev/null
+grep -E 'sda|removable' /proc/mounts            # must print nothing; otherwise eject the stick in Files and re-check
+lsblk -d -o NAME,SIZE,TRAN,MODEL                # sda must be the "usb" disk; never mmcblk0
+zstd -dc gbos-duet-installer-<date>-<boot>.img.zst | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
+sleep 10; lsblk -o NAME,PARTLABEL,MOUNTPOINT /dev/sda    # only sda9 (GBOS-INSTALL) may have a mount point
+for i in 2 3 4 5 6 7 8; do echo "$i $(sudo sha256sum /dev/sda$i | cut -c1-12)"; done
+```
+
+- **The last line checks the payloads before the restart.** Each payload fills its partition exactly, so each line
+  must equal the first 12 characters of that payload's sum in `payload.txt`.
+- **Why the stick's own ext4 payloads stay untouched:** PAYLOAD-META and PAYLOAD-LOGS are ext4 too, but every payload
+  partition has the ChromeOS reserved type, which cros-disks hides (`kPartitionTypesToHide`). The `lsblk` line confirms
+  that nothing mounted them.
+- **From Linux:** the same steps. **From Rufus:** Windows doesn't mount ext4, and Rufus locks and dismounts the drive's volumes before it writes.
 
 ## The installer stick
 

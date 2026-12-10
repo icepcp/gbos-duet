@@ -2333,3 +2333,58 @@ the stick's model and size, and `install-log.txt`.
   (this matters for the live stick too).
 - Something else, the same twice: a bad write; rewrite, perhaps to another stick.
 - Two different results: the stick is unreliable.
+
+## The PAYLOAD-SUPER mismatch: ChromeOS wrote the old stick's ext4 back over the new image (Dec 10)
+
+**Cause, found from the user's ChromeOS-side check:** a second stick failed the same way. Both had been written with
+`zstd -dc … | sudo dd` in ChromeOS. The user then hashed the stick's PAYLOAD-SUPER in ChromeOS in 512 MiB pieces
+(`build/out/briefing-emmc16-check2.md`):
+- The `.zst` was the right one (`ea5db4ee…e449`).
+- Pieces 0 to 12 matched the image.
+- Piece 13 read `bcba3b7d…` where the image has zeros (`9acca8e8…`, as in `build/out/gbos-duet-installer.img`).
+
+So ChromeOS reads the same wrong bytes as the installer: the stick holds them, and the installer's USB read is cleared.
+
+**Where piece 13 sits:**
+- In PAYLOAD-SUPER: 6656 to 7168 MiB.
+- Absolute, on the disk: 6818 to 7330 MiB, since PAYLOAD-SUPER starts at 162 MiB.
+
+**The live stick's layout at that spot** (`build/out/gbos-duet-usb.img`):
+- `metadata` starts at sector 14815232, 7234 MiB.
+- `userdata` starts at sector 14848000, 7250 MiB.
+- Both are labelled ext4, with Linux partition type 8300.
+- No other filesystem of the old layout overlaps a checked payload. The old super isn't a filesystem. `gbos_logs` at
+  13312 MiB lies past the installer image's end, at 9658 MiB.
+
+**cros-disks mounts ext2/3/4 on removable drives read-write.** Source: platform2 `cros-disks/disk_manager.cc`; ChromeOS
+officially supports only vfat, exFAT and NTFS, and keeps ext2/3/4 "for compatibility". So when a stick that held
+Googlebook goes into ChromeOS, its `metadata` and `userdata` are mounted. Then:
+1. `dd` overwrites the disk underneath them.
+2. The filesystems are unmounted, at the latest when ChromeOS shuts down for the restart into the installer.
+3. ext4 writes its superblock and journal back at the old offsets, which now lie inside the new PAYLOAD-SUPER's
+   zero tail. Both sticks had held Googlebook, so both failed.
+
+**My mistake:** the live-stick steps (`docs/duet-usb.md`) run `sudo umount /dev/sda?*` first. The installer
+briefing (`build/out/briefing-emmc16.md`) dropped that line.
+
+**The fix is in the write steps; the installer and the kernel are unchanged.** The new steps
+(`docs/emmc-install.md`, "Writing the installer stick from ChromeOS"):
+1. Unmount everything.
+2. Gate on `grep -E 'sda|removable' /proc/mounts` printing nothing. FUSE mounts don't name the device, hence
+   `removable`.
+3. `dd`.
+4. `lsblk -o NAME,PARTLABEL,MOUNTPOINT`: only GBOS-INSTALL may be mounted.
+5. Hash partitions 2 to 8 in ChromeOS. Every payload fills its partition exactly, so a whole-partition sha256 is the
+   payload's sum.
+
+**The new image's ext4 payloads are safe from the same thing.** PAYLOAD-META (ext4 "metadata") and PAYLOAD-LOGS (ext4
+"GBOS-LOGS") have the ChromeOS reserved type. cros-disks' `udev_device.cc` hides that type, along with ChromeOS
+kernel, rootfs, firmware and EFI (`kPartitionTypesToHide`, an exact match on `ID_PART_ENTRY_TYPE`). The source I
+read doesn't show that "hidden" also means "not auto-mounted", so step 4 checks it on the Duet.
+
+**Proof asked of the user:** the 16 bytes at 1144 of MiB 7234 and MiB 7250 of `/dev/sda`. That is the ext4 volume
+name, if an old superblock was written back there. On the live image, that probe prints `metadata` and `userdata`;
+on the clean installer image it prints nothing.
+
+**Dropped:** the follow-ups I had queued for a read fault: a self-diagnosing `check`, dmesg in install-log.txt, and
+`usbcore.autosuspend=-1`.
