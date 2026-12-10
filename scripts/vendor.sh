@@ -679,7 +679,7 @@ dmesg -w > $D/kernel.txt 2>&1 &
     dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'
     echo "Vulkan driver: [$(getprop ro.hardware.vulkan)] (empty on the Duet: none)"
     # Remote access (docs/remote-access.md): its switch, adbd, the tunnel and the settings they run with.
-    echo "Remote access: remote=$(getprop ro.boot.gbos.remote) adbd=$(getprop init.svc.adbd) tunnel=$(getprop init.svc.gbos-tunnel) listen=$(getprop service.adb.listen_addrs) usb_config=$(getprop persist.sys.usb.config) secure=$(getprop ro.adb.secure) defaulted=$(getprop persist.gbos.remote.defaulted)"
+    echo "Remote access: remote=$(getprop ro.boot.gbos.remote) adbd=$(getprop init.svc.adbd) tunnel=$(getprop init.svc.gbos-tunnel) listen=$(getprop service.adb.listen_addrs) usb_config=$(getprop persist.sys.usb.config) secure=$(getprop ro.adb.secure) choice=$(getprop persist.gbos.remote.adb)"
     # Chrome's flags file, written by init at post-fs-data (graft.sh, COMPAT #28): mode, owner, label and contents,
     # so "never written" and "written but not obeyed" can be told apart.
     echo "Chrome command line: $(ls -lZ /data/local/chrome-command-line 2>&1 | awk '{print $1, $3, $5}') [$(cat /data/local/chrome-command-line 2>&1)]"
@@ -984,10 +984,10 @@ EOF
 #    forwards the host's 127.0.0.1:15555 to its own adbd (127.0.0.1:5555 only, key-checked: graft.sh). The client is
 #    Dropbear's, static (sources.sh tools); its key and the host's address live in ~/.config/gbos-duet/tunnel, never
 #    in the repo. The host's account for it (gbos-tunnel) may only hold that one reverse forward. known_hosts pins the
-#    host's ed25519 key for its public address and for QEMU's 10.0.2.2: an unknown key means no connection
+#    host's ed25519 key for its public address (QEMU guests use it too, run_qemu.sh): an unknown key means no connection
 #    (BatchMode). The service runs only while adbd does (gbos-system.rc), as nobody (key 0400 nobody), in su like our
-#    other services; init restarts it 30 s after a drop. ExitOnForwardFailure: a forward the host refuses (a stale
-#    session still holding the port) ends the connection, so the next try gets it.
+#    other services. ExitOnForwardFailure: a forward the host refuses (a stale session still holding the port) ends
+#    the connection, so the next try gets it.
 RA=$HOME/.config/gbos-duet/tunnel; DBC=$HOME/gbos-duet/build/host/dropbear/dbclient
 [ -s $RA/duet_key ] && [ -s $RA/host.conf ] && [ -x $DBC ] ||
   { echo "remote access: need $RA/duet_key, $RA/host.conf and $DBC (docs/remote-access.md)" >&2; exit 1; }
@@ -999,14 +999,36 @@ sudo install -m 755 -o root -g 2000 $DBC $SV/bin/gbos-dbclient
 sudo install -d -m 755 -o root -g root $SV/etc/gbos/tunnel $SV/etc/gbos/tunnel/.ssh
 sudo install -m 400 -o 9999 -g 9999 $RA/duet_key $SV/etc/gbos/tunnel/duet_key
 hk=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
-printf '%s %s\n10.0.2.2 %s\n' "$GBOS_TUNNEL_HOST" "$hk" "$hk" | sudo tee $SV/etc/gbos/tunnel/.ssh/known_hosts >/dev/null
+printf '%s %s\n' "$GBOS_TUNNEL_HOST" "$hk" | sudo tee $SV/etc/gbos/tunnel/.ssh/known_hosts >/dev/null
 sudo chmod 644 $SV/etc/gbos/tunnel/.ssh/known_hosts
-sudo tee $SV/etc/init/gbos-tunnel.rc >/dev/null <<RC
+# The tunnel's loop: tries again after a drop or a failed try, and never exits itself. init counts every exit of a
+# service as a crash, and five before boot completes (or within 4 minutes) set sys.init.updatable_crashing: apexd then
+# reverts a just-installed Play system update and restarts the device (boot 17's first QEMU test, offline at boot:
+# "Native process 'gbos-tunnel' is crashing. Attempting a revert"; there was nothing to revert there). Waits 30 s,
+# doubling to 2 minutes while tries fail; 30 s again after a connection that lasted 5 minutes. dbclient's warning
+# that it can't name its user (static glibc reads no Android user database) is dropped.
+sudo tee $SV/bin/gbos-tunnel.sh >/dev/null <<EOF
+#!/system/bin/sh
+# gbos-duet: remote access's SSH tunnel (docs/remote-access.md; scripts/vendor.sh step 9d)
+host=\$(getprop ro.boot.gbos.tunnel_host); [ -n "\$host" ] || host=$GBOS_TUNNEL_HOST
+port=\$(getprop ro.boot.gbos.tunnel_port); [ -n "\$port" ] || port=15555
+wait=30
+while :; do
+  t0=\$(cut -d. -f1 /proc/uptime)
+  /vendor/bin/gbos-dbclient -N -T -K 30 -i /vendor/etc/gbos/tunnel/duet_key -o BatchMode=yes \\
+    -o ExitOnForwardFailure=yes -R 127.0.0.1:\$port:127.0.0.1:5555 gbos-tunnel@\$host 2>&1 |
+    grep -v 'failed to identify current user'
+  [ \$(( \$(cut -d. -f1 /proc/uptime) - t0 )) -ge 300 ] && wait=30
+  sleep \$wait
+  wait=\$((wait * 2)); [ \$wait -gt 120 ] && wait=120
+done
+EOF
+sudo chmod 755 $SV/bin/gbos-tunnel.sh; sudo chown root:2000 $SV/bin/gbos-tunnel.sh
+sudo tee $SV/etc/init/gbos-tunnel.rc >/dev/null <<'RC'
 # gbos-duet: remote access (docs/remote-access.md; scripts/vendor.sh, step 9d). Started and stopped with adbd by
-# gbos-system.rc when androidboot.gbos.remote=1 (the Duet's command line). QEMU guests (run_qemu.sh) pass
-# tunnel_host=10.0.2.2 (the host, through QEMU's network) and tunnel_port=15556, so a test never takes the Duet's port.
-# Its messages (connection lost, host key refused) go to the kernel log, which gbos-logsave keeps.
-service gbos-tunnel /vendor/bin/gbos-dbclient -N -T -K 30 -i /vendor/etc/gbos/tunnel/duet_key -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:\${ro.boot.gbos.tunnel_port:-15555}:127.0.0.1:5555 gbos-tunnel@\${ro.boot.gbos.tunnel_host:-$GBOS_TUNNEL_HOST}
+# gbos-system.rc when androidboot.gbos.remote=1 (the Duet's command line), once boot has completed. QEMU guests
+# (run_qemu.sh) pass tunnel_port=15556, so a test never takes the Duet's port. Its messages (connection lost, host key refused) go to the kernel log, which gbos-logsave keeps.
+service gbos-tunnel /vendor/bin/gbos-tunnel.sh
     user nobody
     group nobody inet
     setenv HOME /vendor/etc/gbos/tunnel

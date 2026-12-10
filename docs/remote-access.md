@@ -20,8 +20,8 @@ adb connect 127.0.0.1:15555                            adbd on 127.0.0.1:5555 (l
 | Duet, kernel command line | `androidboot.gbos.remote=1` switches the whole thing on | `kernel/cmdline-duet.txt` |
 | Duet, `/vendor/bin/gbos-dbclient` | Dropbear 2026.95's SSH client, static, ARMv8.0-clean; client-only build without local forwards, agent, password or keyboard-interactive auth, netcat, proxy command or X11 | `sources.sh tools` (`dropbear_static`), installed by `vendor.sh` step 9d |
 | Duet, `/vendor/etc/gbos/tunnel/duet_key` | The Duet's private key (ed25519), mode 0400, owned by `nobody` | copied from `~/.config/gbos-duet/tunnel/` at build time |
-| Duet, `/vendor/etc/gbos/tunnel/.ssh/known_hosts` | The build host's ed25519 host key, pinned for its public address and for QEMU's `10.0.2.2` | `vendor.sh` step 9d, from `/etc/ssh/ssh_host_ed25519_key.pub` |
-| Duet, `gbos-tunnel` service | `dbclient -N -T -K 30 -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:15555:127.0.0.1:5555 gbos-tunnel@<host>`, as `nobody` (group `inet`), restarted by init 30 s after it ends, messages to the kernel log | `vendor.sh` step 9d (`gbos-tunnel.rc`) |
+| Duet, `/vendor/etc/gbos/tunnel/.ssh/known_hosts` | The build host's ed25519 host key, pinned for its public address | `vendor.sh` step 9d, from `/etc/ssh/ssh_host_ed25519_key.pub` |
+| Duet, `gbos-tunnel` service | `/vendor/bin/gbos-tunnel.sh`, as `nobody` (group `inet`), messages to the kernel log: a loop around `dbclient -N -T -K 30 -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:15555:127.0.0.1:5555 gbos-tunnel@<host>` that tries again 30 s after a drop, backing off to 2 minutes while tries fail, and never exits itself (below) | `vendor.sh` step 9d (`gbos-tunnel.rc`) |
 | Duet, adbd | Listens on `tcp:localhost:5555` only; `ro.adb.secure=1`; the build host's adb public key in `/product/etc/security/adb_keys` (what `/adb_keys` links to) | `graft.sh` (`gbos-system.rc`, build.prop edits) |
 | Build host, account `gbos-tunnel` | No password, no shell; its only key is the Duet's, restricted to the reverse forwards `127.0.0.1:15555` (Duet) and `127.0.0.1:15556` (QEMU test guests) | `scripts/remote-host.sh` |
 | Build host, sshd | `Match User gbos-tunnel`: `AllowTcpForwarding remote`, `PermitListen` those two ports, `PermitOpen none`, `PermitTTY no`, `ForceCommand /bin/false`, no passwords, `ClientAliveInterval 15` × 3 | `scripts/remote-host.sh` |
@@ -36,12 +36,19 @@ Duet can't connect until it gets a new image (`known_hosts` and the address are 
 
 `gbos-system.rc` (in `graft.sh`) ties the tunnel to adbd:
 
-- `on property:init.svc.adbd=running` starts `gbos-tunnel`; `...=stopped` stops it.
-- adbd runs when USB debugging is on. With remote access, init switches it on once, at the first start of a build
-  that has it (`persist.sys.usb.config=adb`, and the marker `persist.gbos.remote.defaulted=1` so it happens only once).
-  After that, Settings decides.
-- The system build.prop's default USB configuration is `none` (the emulator's was `adb`), so if the stored state is
-  ever cleared, adb stays off.
+- `on property:init.svc.adbd=running && property:sys.boot_completed=1` starts `gbos-tunnel`; `init.svc.adbd=stopped`
+  stops it. Before boot completes the network usually isn't up.
+- The retry loop is a shell script, not init's restarts, on purpose. init counts every exit of a service as a crash,
+  and five before boot completes (or within 4 minutes) set `sys.init.updatable_crashing`. apexd then reverts a
+  just-installed Play system update and restarts the device. Boot 17's first QEMU test, offline at boot, logged
+  "Native process 'gbos-tunnel' is crashing. Attempting a revert" (there was nothing to revert).
+- adbd runs when USB debugging is on, and Settings' switch (below) decides that. The switch's own record of its
+  state, `persist.sys.usb.config` (`adb` on, empty off), doesn't keep "off": the empty value didn't survive a
+  restart, and on a debuggable build like ours init turns an empty or `none` default into `adb` before stored
+  values load (`update_sys_usb_config` in init's property service). Boot 17's QEMU test came back with adb on.
+  So `gbos-system.rc` keeps the choice in `persist.gbos.remote.adb` (`on`/`off`): recorded whenever the switch
+  changes after boot has completed, and applied at `zygote-start` of the next start, before AdbService reads it.
+  Unset, at the first start of a build with remote access, means on (an earlier build had stored `none`).
 
 **The off switch:** Settings › System › Developer options › **USB debugging**. Off stops adbd, so the tunnel stops,
 and it stays off after restarts. (If Developer options is hidden: Settings › About tablet, tap Build number seven
@@ -74,8 +81,11 @@ ss -ltn | grep 127.0.0.1:15555       # is the Duet's tunnel up?
 
 ## Testing it in QEMU
 
-`run_qemu.sh` points every guest's tunnel at `10.0.2.2` (the host, as QEMU's user network shows it) and port 15556,
-so a test guest never takes the Duet's port. The Duet's image (`GUEST=usb`/`emmc`) has `remote=1` from its command
+`run_qemu.sh` gives every guest's tunnel port 15556, so a test guest never takes the Duet's port. The guest takes the
+Duet's own path otherwise: the host's public address, which the host can reach itself at. Not QEMU's `10.0.2.2`:
+Android 17 lets only holders of `ACCESS_LOCAL_NETWORK` reach private addresses (10/8, 172.16/12, 192.168/16), and
+`nobody` isn't one. Root, system and shell are, which is why a root `nc` to `10.0.2.2` works where the tunnel timed
+out (boot 17's first test). On the Duet the host's address is public, so this doesn't apply there. The Duet's image (`GUEST=usb`/`emmc`) has `remote=1` from its command
 line; the default disk needs `REMOTE=1`. With `ADBTCP=0` the guest is set up exactly as the Duet is, and adb reaches
 it only through the tunnel:
 

@@ -11,11 +11,13 @@ B=~/gbos-duet/build; O=$B/out; E=~/gbos-duet/dl/emu/arm64-v8a
 # ADBTCP=0 boots without androidboot.gbos.adbtcp=1, as the Duet does: adb then stays off (COMPAT.md #1), so use the
 # serial shell (scripts/gsh.py). The default, 1, gives adb on 127.0.0.1:5555.
 [ "${ADBTCP:-1}" = 1 ] && ADBTCP_ARG=androidboot.gbos.adbtcp=1 || ADBTCP_ARG=
-# Remote access (docs/remote-access.md): a guest's tunnel goes to the host through QEMU's network (10.0.2.2) and holds
-# the test port, 15556, never the Duet's 15555 (the host's gbos-tunnel account allows both). The Duet's command line
-# turns it on (GUEST=usb/emmc); REMOTE=1 turns it on for the default disk too, and REMOTE=1 ADBTCP=0 is the Duet's
-# setup: then `adb connect 127.0.0.1:15556` reaches the guest only through the tunnel.
-TUNNEL_ARG="androidboot.gbos.tunnel_host=10.0.2.2 androidboot.gbos.tunnel_port=15556"
+# Remote access (docs/remote-access.md): a guest's tunnel takes the Duet's path, to the host's public address (the
+# host reaches itself there), but holds the test port, 15556, never the Duet's 15555 (the host's gbos-tunnel account
+# allows both). Not QEMU's 10.0.2.2: Android 17 lets only holders of ACCESS_LOCAL_NETWORK reach private addresses,
+# and the tunnel's uid (nobody) isn't one (boot 17's first test). The Duet's command line turns it on (GUEST=usb/emmc);
+# REMOTE=1 turns it on for the default disk too, and REMOTE=1 ADBTCP=0 is the Duet's setup: then
+# `adb connect 127.0.0.1:15556` reaches the guest only through the tunnel.
+TUNNEL_ARG="androidboot.gbos.tunnel_port=15556"
 [ "${REMOTE:-0}" = 1 ] && TUNNEL_ARG="androidboot.gbos.remote=1 $TUNNEL_ARG"
 KERNEL=${KERNEL:-$E/kernel-ranchu}
 CMD="console=ttyAMA0 earlycon printk.devkmsg=on loglevel=1 androidboot.console=ttyAMA0 androidboot.hardware=ranchu \

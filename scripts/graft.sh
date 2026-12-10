@@ -99,13 +99,6 @@ awk '{print $1, "gbos-build-host"}' ~/.android/adbkey.pub | sudo tee $S/product/
 sudo chmod 644 $S/product/etc/security/adb_keys
 sudo setfattr -n security.selinux -v u:object_r:adb_keys_file:s0 $S/product/etc/security/adb_keys
 sudo touch -r $MP/etc/build.prop $S/product/etc/security/adb_keys
-# And adb is off unless something switches it on: the system build.prop's default USB config is the emulator's "adb".
-# With remote access, gbos-system.rc switches it on once, and from then on Settings' USB debugging switch decides;
-# that switch writes "" when off, and a cleared persistent property falls back to this default.
-sudo sed -i 's/^persist\.sys\.usb\.config=adb$/persist.sys.usb.config=none/' $S/system/system/build.prop
-sudo grep -qx 'persist.sys.usb.config=none' $S/system/system/build.prop || { echo "system build.prop: no usb config none" >&2; exit 1; }
-sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system/system/build.prop
-sudo touch -r /mnt/emu/system/system/build.prop $S/system/system/build.prop
 echo "== system_ext: gbos-system.rc (settings only the system side's init may make)"
 # SELinux keeps vendor_init (vendor's .rc files, vendor build.prop) from setting system properties or holding wake
 # locks. In permissive mode it only logged that (Duet boot 10); enforcing, these would silently not happen.
@@ -158,15 +151,34 @@ on zygote-start && property:ro.boot.gbos.remote=
 on zygote-start && property:ro.boot.gbos.adbtcp=1
     setprop persist.sys.usb.config adb
 
-# With remote access, adb is switched on at the first start of a build that has it (the marker remembers that), and
-# from then on Settings decides: Developer options > USB debugging. That switch stores its state in
-# persist.sys.usb.config (UsbDeviceManager: "adb", or "" when off) and starts or stops adbd, and the tunnel follows
-# adbd. So turning USB debugging off closes the tunnel and keeps it closed across restarts.
-on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.defaulted=
+# With remote access, Settings decides: Developer options > USB debugging. That switch starts or stops adbd, and the
+# tunnel follows adbd (below). It also stores its state in persist.sys.usb.config (UsbDeviceManager: "adb" on, ""
+# off), but "off" doesn't last: the empty value didn't survive a restart, and on a debuggable build init makes an
+# empty or "none" default "adb" before the stored values load (update_sys_usb_config), so adb came back on at the next
+# start (boot 17's QEMU test). So the switch's state is kept in persist.gbos.remote.adb (on/off) too, recorded once
+# boot has completed, and applied at the next start before AdbService reads it. Unset (the first start of a build
+# with remote access, where an earlier build stored "none") means on.
+on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.adb=
     setprop persist.sys.usb.config adb
-    setprop persist.gbos.remote.defaulted 1
+    setprop persist.gbos.remote.adb on
 
-on property:init.svc.adbd=running && property:ro.boot.gbos.remote=1
+on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.adb=on
+    setprop persist.sys.usb.config adb
+
+on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.adb=off
+    setprop persist.sys.usb.config none
+
+on property:persist.sys.usb.config=adb && property:sys.boot_completed=1 && property:ro.boot.gbos.remote=1
+    setprop persist.gbos.remote.adb on
+
+on property:persist.sys.usb.config= && property:sys.boot_completed=1 && property:ro.boot.gbos.remote=1
+    setprop persist.gbos.remote.adb off
+
+on property:persist.sys.usb.config=none && property:sys.boot_completed=1 && property:ro.boot.gbos.remote=1
+    setprop persist.gbos.remote.adb off
+
+# Once boot has completed: before, the network usually isn't up yet, and the tries would only fail.
+on property:init.svc.adbd=running && property:sys.boot_completed=1 && property:ro.boot.gbos.remote=1
     start gbos-tunnel
 
 on property:init.svc.adbd=stopped && property:ro.boot.gbos.remote=1
