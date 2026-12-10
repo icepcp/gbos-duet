@@ -570,8 +570,17 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   uevents: the level updated late on battery, the user, Dec 10). Boot 16e (first eMMC start, Dec 10, `build/duet-logs/emmc16-20261210-024131`): starts from the eMMC; the battery gap
   confirmed; Chrome 159 dies at start (no GL fallback without Vulkan, `kSkipVulkanBlocklist`): fixed in the tree by
   init writing `/data/local/chrome-command-line` (graft.sh; check chrome://version under QEMU when boot 17 is built).
-  Speed after the compile still unmeasured (no restart yet). Two Bluetooth aborts on a cut-short LE report (UART). Boot 17's main item waits on the user: remote access
-  (secure adb over an outgoing SSH tunnel to this VM; asked Dec 10, with the VM's SSH hardening) or sleep.
+  Speed after the compile still unmeasured (no restart yet). Two Bluetooth aborts on a cut-short LE report (UART). **Boot 17 (built Dec 10):** remote access, the main item
+  (docs/remote-access.md; QEMU-tested on the Duet's image under enforcing: FINDINGS "Remote access"), plus the Chrome
+  flags file, kernel 0008, the dexopt fix and the UART `rx:` counter. Installer image
+  `build/out/archive/gbos-duet-installer-20261210-boot17.img.zst` (sha256 `6fb9e74f…6b5930a`), installed with the
+  stick's Update mode; briefing `build/out/briefing-boot17.md`. The user's decisions (Dec 10): the VM's login stays
+  as it is (option D, no fail2ban or key-only); I may install updates and do what the goal needs through the tunnel
+  without asking; **every restart of the Duet is announced on Discord first** (they choose the internal disk at the
+  developer screen). After their update: `adb connect 127.0.0.1:15555`; check the `Remote access:` line in info.txt;
+  Chrome 159 after its Play update (the user opens it twice); measure cold starts myself (`wm_activity_launch_time`,
+  after a restart announced on Discord). Then sleep (boot 18). QEMU note: `OVERLAY_KEEP=1` (GUEST=usb) works again; its
+  code was lost Dec 8, so GUEST=usb boots between Dec 8 and 10 were all first boots.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement

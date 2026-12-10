@@ -43,16 +43,17 @@ Duet can't connect until it gets a new image (`known_hosts` and the address are 
   just-installed Play system update and restarts the device. Boot 17's first QEMU test, offline at boot, logged
   "Native process 'gbos-tunnel' is crashing. Attempting a revert" (there was nothing to revert).
 - adbd runs when USB debugging is on, and Settings' switch (below) decides that. The switch's own record of its
-  state, `persist.sys.usb.config` (`adb` on, empty off), doesn't keep "off": the empty value didn't survive a
-  restart, and on a debuggable build like ours init turns an empty or `none` default into `adb` before stored
-  values load (`update_sys_usb_config` in init's property service). Boot 17's QEMU test came back with adb on.
-  So `gbos-system.rc` keeps the choice in `persist.gbos.remote.adb` (`on`/`off`): recorded whenever the switch
-  changes after boot has completed, and applied at `zygote-start` of the next start, before AdbService reads it.
-  Unset, at the first start of a build with remote access, means on (an earlier build had stored `none`).
+  state, `persist.sys.usb.config` (`adb` on, empty off), isn't one to rely on: on a debuggable build like ours
+  AOSP's init turns an empty or `none` value into `adb` when it loads the defaults (`update_sys_usb_config`), and
+  our own `zygote-start` rules rewrite it. So `gbos-system.rc` keeps the choice in `persist.gbos.remote.adb`
+  (`on`/`off`): recorded whenever the switch changes after boot has completed, and applied at `zygote-start` of the
+  next start, before AdbService reads it. Unset, at the first start of a build with remote access, means on (an
+  earlier build had stored `none`). Tested in QEMU with the data kept: off stayed off across a restart, and on
+  again brought adbd and the tunnel back in 10 s.
 
 **The off switch:** Settings › System › Developer options › **USB debugging**. Off stops adbd, so the tunnel stops,
-and it stays off after restarts. (If Developer options is hidden: Settings › About tablet, tap Build number seven
-times.) While the build host is connected, Android shows its "USB debugging connected" notification.
+and it stays off after restarts. (If Developer options is hidden: the About page at the bottom of Settings, tap Build
+number seven times.) While the build host is connected, Android shows its "USB debugging connected" notification.
 
 Without `androidboot.gbos.remote=1` (any QEMU guest of the default disk unless `REMOTE=1`), adb behaves as before
 boot 17: off unless `androidboot.gbos.adbtcp=1`, and on vsock only if someone switches it on.

@@ -2513,3 +2513,54 @@ agent; it had no line numbers):
   total.
 - **16e's 12 `Frame reassembly failed` came with no overruns or framing errors counted.** So the bytes went missing
   somewhere the 8250 doesn't count, perhaps in the DMA receive path. That's for #5.
+
+## Remote access: adb over an SSH tunnel (boot 17 build, Dec 10)
+
+The user approved remote access (Dec 10): the build host tests and updates the Duet itself. Design and parts:
+`docs/remote-access.md`. In short: the Duet (`androidboot.gbos.remote=1`) runs Dropbear's static `dbclient` as
+`nobody` and holds one reverse forward to the build host, whose `gbos-tunnel` account can do nothing else. The host's
+`127.0.0.1:15555` reaches the Duet's adbd, which now listens on the Duet's loopback only and checks keys
+(`ro.adb.secure=1`, the build host's key in `/product/etc/security/adb_keys`). The VM's login hardening was left as it
+is (the user's choice, option D). The host's address and the keys stay in `~/.config/gbos-duet/`, never in the repo.
+
+Tested in QEMU, the Duet's image (`GUEST=usb ADBTCP=0 SELINUX=enforcing`), so adb reached the guest only through the
+tunnel:
+- `ro.adb.secure=1` at runtime (no ramdisk `prop.default` sets it first), `listen_addrs tcp:localhost:5555`,
+  SELinux enforcing. The build host's key was accepted without a dialog; `adb root` works, and the tunnel carried the
+  restarted adbd.
+- **First problem: a failed try is a crash to init.** Started with adbd, early in boot, the tunnel had no network
+  ("Network is unreachable"), exited, and init restarted it. init counts every exit of a non-oneshot service as a
+  crash, and after five before boot completes (or within 4 minutes) it sets `sys.init.updatable_crashing`. apexd
+  answered with "Native process 'gbos-tunnel' is crashing. Attempting a revert", then "Revert failed : Revert
+  requested, when there are no active sessions". With a staged Play system update it would have reverted it and
+  restarted. **Fix:** `gbos-tunnel.sh`, a loop that never exits (30 s between tries, backing off to 2 minutes), started
+  only once boot has completed. Retested: up 5 s after boot completed.
+- **Second problem: QEMU's host is a "local network" address.** The tunnel timed out to `10.0.2.2` while a root `nc`
+  connected. uids 0, 1000 and 2000 got through; 2900 and 9999 (with the `inet` group too) didn't. netd's permission
+  map gives `PERMISSION_ACCESS_LOCAL_NETWORK` to root, system, shell and a few system uids only: Android 17 keeps
+  everyone else off private addresses. `nobody` reached a public address (1.1.1.1:443) fine, and the Duet's target is
+  the host's public address. **Fix:** QEMU guests use the host's public address too (the host reaches itself there),
+  on their own port, 15556. That's the Duet's exact path, pinned host key included.
+- **Reconnects:** killing the host's side of the tunnel (`pkill -u gbos-tunnel sshd`): back in 35 s, adb worked again.
+- **The off switch, and a mistake in my test.** Settings' USB debugging switch goes through AdbService:
+  `adb_enabled` 0 → `ctl.stop adbd` → the `gbos-system.rc` trigger stopped the tunnel, and UsbDeviceManager stored
+  `persist.sys.usb.config` as empty. A restart then came back with adb on, which I first put down to the empty value
+  not surviving (commit 8b68f2f says so). Wrong: `run_qemu.sh` had lost `OVERLAY_KEEP=1`'s code in the GUEST=emmc
+  rework (Dec 8, only its comment stayed), so every `GUEST=usb` boot was a first boot on fresh data. The giveaway:
+  "Could not load single persistent property file" at boot, and 27-minute boots. Restored now.
+  - The change made for it stays, as it doesn't depend on that value: the choice is kept in
+    `persist.gbos.remote.adb` (`on`/`off`), recorded when the USB config changes after boot has completed and
+    applied at the next `zygote-start`. Unset, at the first start of a build with remote access (boot 16 had stored
+    `none`), means on. `persist.sys.usb.config` isn't a value to rely on: on a debuggable build AOSP's init turns an
+    empty or `none` value into `adb` when it loads the defaults (`update_sys_usb_config`), which is also why the
+    build.prop default of `none` I'd tried was dropped.
+  - Retested with the data really kept: off stayed off across a restart (adbd and the tunnel stopped; a 6-minute
+    start instead of 27). Switching it on again from the guest brought adbd and the tunnel back in 10 s, and the
+    choice read `on` 21 s later. Whether the empty value alone would survive a restart is untested: our rules
+    overwrite it.
+- **QEMU only: AdbService took 8.5 minutes to act on the switch.** Its settings observer fired at once, but the
+  change waits in `android.fg`, which was busy rebinding Play services' location services (ServiceWatcher, "chose new
+  implementation") on the emulated CPU. The Duet's boot 16e had the same burst, 128 rebinds each in its first two
+  minutes after boot, then none: Play services settling, not ongoing load.
+- Serial console note: `settings` from the serial shell fails under enforcing ("Failed transaction"):
+  system_server may not write the command's output to `/dev/gsh.o`. Redirect it to `/dev/null`.

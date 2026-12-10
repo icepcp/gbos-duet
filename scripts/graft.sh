@@ -152,12 +152,13 @@ on zygote-start && property:ro.boot.gbos.adbtcp=1
     setprop persist.sys.usb.config adb
 
 # With remote access, Settings decides: Developer options > USB debugging. That switch starts or stops adbd, and the
-# tunnel follows adbd (below). It also stores its state in persist.sys.usb.config (UsbDeviceManager: "adb" on, ""
-# off), but "off" doesn't last: the empty value didn't survive a restart, and on a debuggable build init makes an
-# empty or "none" default "adb" before the stored values load (update_sys_usb_config), so adb came back on at the next
-# start (boot 17's QEMU test). So the switch's state is kept in persist.gbos.remote.adb (on/off) too, recorded once
-# boot has completed, and applied at the next start before AdbService reads it. Unset (the first start of a build
-# with remote access, where an earlier build stored "none") means on.
+# tunnel follows adbd (below). UsbDeviceManager also stores it in persist.sys.usb.config ("adb" on, "" off), but
+# that value isn't one to rely on: on a debuggable build AOSP's init turns an empty or "none" USB config into "adb"
+# when it loads the defaults (update_sys_usb_config), and the zygote-start rules here rewrite it. So the switch's
+# state is kept in persist.gbos.remote.adb (on/off): recorded when the USB config changes after boot has completed,
+# applied at the next start before AdbService reads it. Unset (the first start of a build with remote access, where
+# an earlier build stored "none") means on. QEMU with the data kept (Dec 10): off stayed off across a restart; on
+# again brought adbd and the tunnel back in 10 s and was recorded.
 on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.adb=
     setprop persist.sys.usb.config adb
     setprop persist.gbos.remote.adb on

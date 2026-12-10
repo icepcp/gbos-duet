@@ -50,7 +50,11 @@ if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
   OV=${OVERLAY:-$O/usb-test.qcow2}; WB=$O/warm/usb-warm.qcow2
   # GUEST=emmc writes to the installed image itself, as the Duet writes to its eMMC: the installer's Update and Copy
   # logs tests run on what Android left there. On an SD host the disk is mmcblk0, as on the Duet.
+  # OVERLAY_KEEP=1 resumes the previous overlay: the guest's data stays, as a restart (or, after a rebuild, a
+  # data-keeping update) on the Duet. (Lost in the GUEST=emmc rework, Dec 8, comment kept: until Dec 10 every
+  # GUEST=usb boot was a first boot, OVERLAY_KEEP=1 or not.)
   if [ "$GUEST" = emmc ]; then :
+  elif [ "${OVERLAY_KEEP:-0}" = 1 ] && [ -s $OV ]; then echo "run_qemu: resuming $OV" >&2
   elif [ "${WARM:-0}" = 1 ] && [ -s $WB ] && cmp -s $O/warm/state.txt $O/usb/state.txt; then
     rm -f $OV; qemu-img create -q -f qcow2 -b $WB -F qcow2 $OV; echo "run_qemu: warm boot (saved first boot of $(cat $O/warm/saved-at.txt 2>/dev/null))" >&2
   else
