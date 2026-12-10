@@ -291,8 +291,15 @@ on early-boot && property:ro.boot.gbos.target=duet
     chmod 0664 /sys/class/backlight/backlight_lcd0/bl_power
 
 # Speaker and microphone (COMPAT.md #3): gbos-audio.sh, below. The audio HAL opens its streams on demand, later.
+# Background work on the four Cortex-A53s (0-3), as the kukui port does and as on other big.LITTLE Android devices
+# (the emulator's vendor leaves every cpuset at 0-7, COMPAT #34). The Duet (boot 17, live): with four busy
+# background loops, Settings started cold in 1.90 s on average with background on 0-7, 1.61 s on 0-3, 1.46 s
+# without the load. A lower cpu.shares for background on top made no clear difference (1.60 against 1.69 s).
 on boot && property:ro.boot.gbos.target=duet
     start gbos-audio
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    write /dev/cpuset/restricted/cpus 0-3
 
 service gbos-bt /vendor/bin/gbos-bt.sh
     user root
@@ -306,6 +313,20 @@ service gbos-bt /vendor/bin/gbos-bt.sh
 # gbos-dexopt.sh (below) runs Android's background dexopt once, 20 minutes after boot, on the Duet only.
 on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
     start gbos-dexopt
+
+# Sleep (COMPAT #7). graft.sh's gbos.rc holds the wake lock gbos-no-suspend from boot: on a USB stick, deep suspend
+# cuts the stick's power and every partition with it. gbos-sleep.sh (below) releases it when the system runs from the
+# eMMC (super on mmcblk). The emulator's own lock (emulator_wake_lock, init.setup.ranchu.sh) is released by
+# androidboot.qemu.allowsuspend=1 on the Duet's command line. QEMU keeps both (its super is a virtio disk).
+on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
+    start gbos-sleep
+
+service gbos-sleep /vendor/bin/gbos-sleep.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:su:s0
 
 service gbos-dexopt /vendor/bin/gbos-dexopt.sh
     user root
@@ -538,6 +559,36 @@ log "done in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: ${r:-$(printf '%s' "${ou
 EOF
 sudo chmod 755 $SV/bin/gbos-dexopt.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-dexopt.sh
+# gbos-sleep.sh (COMPAT #7): see gbos.rc above. Plugged in, it holds its own wake lock, so the Duet stays awake with
+# the screen off: remote access (docs/remote-access.md) and the build host's tests keep working, and on battery it
+# sleeps. persist.gbos.sleep.on_ac=1 lets it sleep plugged in too. A charger is a power supply of type USB or Mains
+# that is online; the stylus's HID battery also reports online=1, so the type matters.
+sudo tee $SV/bin/gbos-sleep.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: sleep (system suspend) when the system runs from the eMMC (scripts/vendor.sh; COMPAT #7)
+log() { /system/bin/log -t gbos-sleep -p i "$*"; }
+super=$(readlink /dev/block/by-name/super)
+case "$super" in
+  /dev/block/mmcblk*) ;;
+  *) log "super on ${super:-nothing}: sleep stays off (USB stick or QEMU)"; exit 0 ;;
+esac
+echo gbos-no-suspend > /sys/power/wake_unlock
+log "sleep allowed: super on $super"
+held=0
+while :; do
+  ac=0
+  for p in /sys/class/power_supply/*; do
+    case "$(cat $p/type 2>/dev/null)" in USB|Mains) [ "$(cat $p/online 2>/dev/null)" = 1 ] && ac=1 ;; esac
+  done
+  want=$ac; [ "$(getprop persist.gbos.sleep.on_ac)" = 1 ] && want=0
+  if [ $want = 1 ] && [ $held = 0 ]; then echo gbos-on-ac > /sys/power/wake_lock; held=1; log "plugged in: staying awake"
+  elif [ $want = 0 ] && [ $held = 1 ]; then echo gbos-on-ac > /sys/power/wake_unlock; held=0; log "on battery: sleep allowed"
+  fi
+  sleep 20
+done
+EOF
+sudo chmod 755 $SV/bin/gbos-sleep.sh
+sudo setfattr -n security.selinux -v u:object_r:vendor_file:s0 $SV/bin/gbos-sleep.sh
 sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 $SV/etc/permissions/android.hardware.ethernet.xml
 
 # 7b. Sensors (COMPAT #8: auto-rotate, auto-brightness). The emulator's AIDL multihal stays; it loads the sub-HALs
