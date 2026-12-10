@@ -2388,3 +2388,9 @@ on the clean installer image it prints nothing.
 
 **Dropped:** the follow-ups I had queued for a read fault: a self-diagnosing `check`, dmesg in install-log.txt, and
 `usbcore.autosuspend=-1`.
+
+**Outcome (Dec 10): installed.** The user wrote the installer stick with Rufus on Windows instead of ChromeOS's `dd`.
+Windows doesn't mount the old ext4 partitions, and Rufus dismounts the drive's volumes, so nothing wrote over the
+image. The installer's payload check passed, and the install ran to "install: done". This also confirms that the
+installer's reads on the Duet are sound: 9.3 GB were read twice (the check, then the writes and their read-back), with
+no mismatch.

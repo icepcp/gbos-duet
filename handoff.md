@@ -561,7 +561,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   stick's ext4 `metadata`/`userdata` mounted during `dd`, and their write-back landed in the new super's zero tail. The
   briefing had dropped the `umount` line (FINDINGS "The PAYLOAD-SUPER mismatch"). Rewrite steps with an unmount gate
   and a ChromeOS-side check of all seven payloads were sent (`build/out/briefing-emmc16-rewrite.md`, also in
-  docs/emmc-install.md). Every future stick-writing briefing carries the unmount gate. After the install: the user's logs
+  docs/emmc-install.md). Every future stick-writing briefing carries the unmount gate. **Installed Dec 10:** the user
+  wrote the stick with Rufus instead; the check passed and the install finished. Next: the first start from the eMMC,
+  the cold starts after a restart and the logs via Copy logs (`build/out/briefing-emmc16-after.md`, sent). After the install: the user's logs
   come through the installer's Copy logs onto its exFAT partition (Windows); compare Chrome's and Settings' cold starts
   after the compile with the stick's (2.02 s, 3.88 s, boot 14). The next live image (boot 17) builds from the current
   tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter.
