@@ -566,7 +566,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   the cold starts after a restart and the logs via Copy logs (`build/out/briefing-emmc16-after.md`, sent). After the install: the user's logs
   come through the installer's Copy logs onto its exFAT partition (Windows); compare Chrome's and Settings' cold starts
   after the compile with the stick's (2.02 s, 3.88 s, boot 14). The next live image (boot 17) builds from the current
-  tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter.
+  tree: no `GBOS_HWC` switch, the dexopt property fix, the UART `rx:` counter, kernel 0008 (battery level
+  uevents: the level updated late on battery, the user, Dec 10). Boot 17's main item waits on the user: remote access
+  (secure adb over an outgoing SSH tunnel to this VM; asked Dec 10, with the VM's SSH hardening) or sleep.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
