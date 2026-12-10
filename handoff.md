@@ -2,6 +2,25 @@
 
 Dec 4, 2026 · @myat (first written Nov 2)
 
+## Project stopped (Dec 10, 2026)
+
+The user stopped the project after using boot 18 on the Duet. Googlebook works on the Duet but stays laggy: SystemUI
+dropped 63% of its frames (median 36 ms, p90 97 ms) because the Mali-G72 is saturated, partly by rotating every frame
+for the sideways panel (~7.5 ms), and Googlebook's desktop UI is built for much faster laptops (FINDINGS
+"Animation speed, boot 17"). The build host is being wiped; only this repository remains.
+
+- **On the Duet's eMMC:** boot 18 (charge limit, sleep, the mDNS fix, background cpusets; all checked on the Duet).
+  Its remote access points at a build host that no longer exists: turn it off with Settings > Developer options >
+  USB debugging. The tunnel pins the old host's key, so it can't connect to anyone else at that address.
+- **Built but never sent:** boot 19 (cameras: kernel patches 0009-0011, vendor.sh step 9f), QEMU-checked only.
+- **Not in git, lost with the host:** the images (build/out/archive), the downloads (dl/), the Duet's logs
+  (build/duet-logs), and the secrets in ~/.config/gbos-duet (tunnel keys, Discord webhook). To rebuild:
+  `scripts/sources.sh all`, `scripts/kernel.sh all`, then graft, hybrid, vendor, rebuild, build_usb, build_installer
+  (README); remote access needs new tunnel secrets (docs/remote-access.md).
+- **If anyone resumes:** the biggest open speed item is rotating on the display side instead of the GPU (the kukui
+  port's drm_hwcomposer MDP3 rotation patch, FINDINGS "Cameras: the plan"). The alternative the user was offered:
+  the kukui LineageOS port itself (Android 16, made for this tablet; no Google Play by default).
+
 ## TL;DR
 
 Porting Googlebook OS to the Lenovo Chromebook Duet (MT8183, Cortex-A73/A53, 4 GB) looks feasible. Under QEMU, on an
