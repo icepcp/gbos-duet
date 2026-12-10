@@ -598,6 +598,19 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   project of its own. Next image's checks: `vendor.gbos-charge` running and "registered", the framework's "Sending
   SustainParams" reaching it, `iptables -L oem_out` with the `_adb` rule, no apexd "is crashing". The USB-debugging
   notification is still unchecked (`dumpsys notification --noredact | grep -iE "adb|debugg"`).
+  **Speed and sleep (Dec 10, later):** the user wants everything worked on. Live on the Duet now, besides the above:
+  background cpusets on 0-3 (also in the tree); Dell SupportAssist uninstalled for user 10 (check Play didn't
+  reinstall it). Tried and dropped: full compile, swappiness (inconclusive), uclamp, blurs off, GPU at 800 MHz
+  (FINDINGS "Memory and app switching", "Animation speed, boot 17"). Sleep is in the tree, untested
+  (`gbos-sleep.sh`, `androidboot.qemu.allowsuspend=1`; COMPAT #7). Next: a live suspend test with the user at the
+  Duet (asked on Discord): `pm_test` stages first (freezer → core), then `deep` with the RTC armed at ~90 s; the
+  user presses a Bluetooth key, then the power key, at ~20 s; console_suspend off, pm_print_times and
+  pm_debug_messages on, run detached with setsid. After resume: display, touch, Wi-Fi, the Bluetooth UART, audio,
+  `gbos-charge get`, the tunnel's return. If it hangs: after their restart, relaunch gbos-charge, the `_adb` rule and
+  the cpusets, and read pstore. The result decides boot 18 (deep or s2idle, driver fixes, autosuspend at all); then a
+  QEMU check (gbos-charge registers and the framework reaches it, `_adb` in oem_out, gbos-sleep says sleep stays off
+  with gbos-no-suspend held, cpusets 0-3, no apexd "is crashing"). Also asked: plugged in, stay awake (the default
+  in the tree) or sleep like ChromeOS.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement
