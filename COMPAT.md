@@ -118,21 +118,42 @@ Limits of the hardware or of how Google ships Googlebook, not bugs we can fix (D
 Sources: boot 4's screen photo (kernel console, about 5–26 s in) and the QEMU logs of the same image. The full
 list comes from boot 5's logs.
 
+**Boot 16 audit (Dec 10), the whole 8-hour session:** no app crashes, no native crashes, no ANRs. The only process
+deaths were Android closing cached apps. What's left in the logs:
+- **Remote key provisioning** (`RkpdRegistrationBinder`, `keystore2`, `RemoteProvisionSysSvc`; ~4,800 lines, the
+  largest source). Google's server refuses attestation keys to an unregistered device. Harmless for use; it's why
+  strong Play Integrity can't pass (#33).
+- **Google apps' server-config errors** (`VoiceSearchConfig*`, `ProtectedDownload*`, `GoogleApiManager`): noise.
+- **Services the Duet doesn't have** (`No service published for: face/fingerprint/uwb/wifiaware/wifirtt/
+  thread_network/persistent_data_block/…`): expected. `dropbox`, `jobscheduler` and `user` are early-boot lookups
+  made before system_server publishes them.
+- **Bluetooth UART:** 3 dropped frames (`Frame reassembly failed (-84)`), 0 overruns; the keyboard worked.
+- **SDIO (Wi-Fi) slot probe timeouts** at start (`11240000.mmc ... cmd=52/8 host->error=0x2`): normal SDIO/SD
+  probing. The eMMC (`mmc0`, HS400) logged no errors.
+- **SELinux would-be denials** (permissive):
+  - `system_app` and `priv_app` → `proc_stat` (Task Manager);
+  - `hal_thermal_default` → `sysfs` (our thermal HAL);
+  - `system_server` → `sysfs_batteryinfo` (battery health);
+  - `system_app` → `sysfs`.
+  Harmless today. Under enforcing (#12) these exact features would break, so the policy must allow them first.
+- **SurfaceFlinger's colour-mode line:** 5,189 times (row below).
+- **`binder_alloc_buf ... no address space`:** twice; rare.
+
 | Message | Status | Why |
 | --- | --- | --- |
 | `dlkm_loader: Failed to insmod ...` + abort and backtrace | **Fixed** (Dec 6 06:48 image; confirm on boot 5) | The emulator kernel's modules can't load into ours. Now only runs on the default QEMU guest |
 | `goldfish-logcat` restarting every 5 s | **Fixed** (17:51 image) | Emulator-only service, disabled |
-| Bluetooth HAL tombstones (`FORTIFY: FD_SET: file descriptor -1`), then `hci_backend_aidl.cc:43 initializationComplete` aborts in the stack (boot 8: 10 each) | **Broken**; fix in the boot 9 image | Feature #5: no controller (the UART never probed, the modules weren't loaded) |
+| Bluetooth HAL tombstones (`FORTIFY: FD_SET: file descriptor -1`), then `hci_backend_aidl.cc:43 initializationComplete` aborts in the stack (boot 8: 10 each) | **Fixed** (boot 13 on; none in boot 16) | Feature #5: no controller (the UART never probed, the modules weren't loaded) |
 | `Bluetooth: hci0: QCA Failed to request file: qca/nvm_00440302_i2s_eu.bin (-2)`, `Failed to download NVM`, `Opcode 0x0c14 failed: -110` (boot 9) | **Fixed** (boot 10: "QCA Downloading qca/nvm_00440302_i2s_eu.bin") | The file was installed under the base kukui DTS| `Bluetooth: hci0: Frame reassembly failed (-84)`, `Received unexpected HCI Event 0x00`, `command 0x1002 tx timeout`, `crash the soc to collect controller dump`, `Injecting HCI hardware error event` (boot 10) | **Broken** | After setup completes the chip stops answering (#5) |
-| `ActivityManager: 98% .../android.hardware.bluetooth-service.default: 8.1% user + 90% kernel` (boot 10) | **Broken** (a side effect) | The HAL busy-waits for `hci0` while Bluetooth is on; goes once `hci0` comes up (#5) |
+| `ActivityManager: 98% .../android.hardware.bluetooth-service.default: 8.1% user + 90% kernel` (boot 10) | **Fixed** (none in boot 16) | The HAL busy-waits for `hci0` while Bluetooth is on; goes once `hci0` comes up (#5) |
 's name; krane's DTS overrides it (#5) |
 | `Playback_1: ASoC: no backend DAIs enabled for Playback_1, possibly missing ALSA mixer-based routing` (boot 9) | **Fixed** (boot 10: the speaker works) | DL1 isn't routed to the speaker amp until `gbos-audio.sh` sets `I2S3_CH1/2 DL1_CH1/2` (#3) |
 | `mt6577-uart 11002000.serial` / `11003000.serial: probe ... failed with error -22` (boot 8) | **Fixed** (boot 9 image; QEMU: "Serial: 8250/16550 driver, 4 ports") | GKI's `SERIAL_8250_RUNTIME_UARTS=0`: the 8250 core never registers. `8250.nr_uarts=4`. ttyS0 is the AP debug UART (SuzyQ): init's userdebug console shell runs there, reachable only with the cable |
 | `bt_vhci_forwarder: Unable to open /dev/vhci` (boot 8) | **Fixed** (boot 9 image) | The emulator's virtual Bluetooth bridge; removed |
 | Chrome `GPU process exited unexpectedly`, `Check failed: . : Bad file descriptor (9)`, SwiftShader `UNSUPPORTED: exportInfo->handleTypes 0x00000010` (boot 8) | **Fixed** (boot 9: pages show, the user) | Feature #28 |
 | `drmhwc: Failed to set brightness to N at /sys/class/backlight/backlight_lcd0/brightness (13)`, `Failed to turn backlight on at .../bl_power`, `SurfaceFlinger: presentOrValidate failed ... BAD_PARAMETER` (boot 8) | **Fixed** (boot 9 image; Duet check pending) | Feature #10 |
-| `drmhwc: could not create drm fb -22` + `Failed to rm fb` (boot 8: 126, at app launches) | Open (low) | MT8183's DRM keeps the 64×64 minimum framebuffer size; a 42 px status bar buffer fails AddFB2. Harmless with the `client` backend (everything is GPU-composited anyway); the kukui port's `mtk-drm-mt8183-min-fb-size.patch` is needed once drm\_hwcomposer composes with planes |
-| `AndroidRuntime: ... Failed to bind to vendor.google.desktop.serviceability.VendorServiceabilityService` (boot 8) | Open (minor) | Feature #29 |
+| `drmhwc: could not create drm fb -22` + `Failed to rm fb` (boot 8: 126, at app launches) | **Fixed** (boot 15's kernel min-fb-size patch; none in boot 16) | MT8183's DRM keeps the 64×64 minimum framebuffer size; a 42 px status bar buffer fails AddFB2. Harmless with the `client` backend (everything is GPU-composited anyway); the kukui port's `mtk-drm-mt8183-min-fb-size.patch` is needed once drm\_hwcomposer composes with planes |
+| `AndroidRuntime: ... Failed to bind to vendor.google.desktop.serviceability.VendorServiceabilityService` (boot 8) | **Fixed** (boot 13b; none in boot 16) | Feature #29 |
 | `Fatal signal 4 (SIGILL) ... (SysUiBg) ... (ndroid.systemui)`, `#00 ... SystemUITitan.apk!libtensorflowlite_jni.so` (boot 7) | **Fixed** (boot 8 image; QEMU-tested) | Feature #25: mica's TFLite uses ARMv8.3 instructions; the back gesture's model loads once Google's servers enable it |
 | `MultiDisplayService: failed to open multiDisplay pipe, retry` / `android_emulator_multidisplay_JNI: Error opening multidisplay pipe -104`, ~12,000 a second (boot 7) | **Fixed** (boot 8 image) | The emulator's extra-display app looking for the emulator's host; removed (`graft.sh`) |
 | `ueventd: Failed to symlink /dev/block/mmcblk0p10 ... by-name/reserved` | **Expected** | ChromeOS's eMMC has two partitions named `reserved`. Only the per-device link collides; Android never uses the eMMC |
