@@ -316,8 +316,9 @@ on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
 
 # Sleep (COMPAT #7). graft.sh's gbos.rc holds the wake lock gbos-no-suspend from boot: on a USB stick, deep suspend
 # cuts the stick's power and every partition with it. gbos-sleep.sh (below) releases it when the system runs from the
-# eMMC (super on mmcblk). The emulator's own lock (emulator_wake_lock, init.setup.ranchu.sh) is released by
-# androidboot.qemu.allowsuspend=1 on the Duet's command line. QEMU keeps both (its super is a virtio disk).
+# eMMC (super on mmcblk) of a real Duet (device tree "google,krane"). The emulator's own lock (emulator_wake_lock,
+# init.setup.ranchu.sh, the only reader of the flag) is released by androidboot.qemu.allowsuspend=1 on the Duet's
+# command line, which QEMU boots too: there gbos-no-suspend alone keeps the guest awake, whatever its disk.
 on property:sys.boot_completed=1 && property:ro.boot.gbos.target=duet
     start gbos-sleep
 
@@ -567,6 +568,9 @@ sudo tee $SV/bin/gbos-sleep.sh >/dev/null <<'EOF'
 #!/system/bin/sh
 # gbos-duet: sleep (system suspend) when the system runs from the eMMC (scripts/vendor.sh; COMPAT #7)
 log() { /system/bin/log -t gbos-sleep -p i "$*"; }
+if ! tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | grep -q 'google,krane'; then
+  log "not a Duet: sleep stays off"; exit 0
+fi
 super=$(readlink /dev/block/by-name/super)
 case "$super" in
   /dev/block/mmcblk*) ;;
@@ -823,6 +827,14 @@ dmesg -w > $D/kernel.txt 2>&1 &
       echo "devfreq $(basename $d): $(cat $d/governor) min $(cat $d/min_freq) max $(cat $d/max_freq) now $(cat $d/cur_freq); speeds: $(cat $d/available_frequencies)"; done
     dumpsys android.hardware.power.IPower/default 2>&1 | head -60 | sed 's/^/  /'
     echo; compositor
+  } >> $D/info.txt ) &
+# Sleep and CPU sets (COMPAT #7, #34), 10 minutes after boot completed: the cpusets as they ended up (something later
+# in boot could override gbos.rc's), the wake locks held, suspend's counts, gbos-sleep's log and the last wake-up.
+( while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done; sleep 600
+  { echo; echo "Sleep (at $(up) s): wake locks [$(cat /sys/power/wake_lock)]; suspend success $(cat /sys/power/suspend_stats/success 2>/dev/null) fail $(cat /sys/power/suspend_stats/fail 2>/dev/null) last failed [$(cat /sys/power/suspend_stats/last_failed_dev 2>/dev/null)]; mem_sleep [$(cat /sys/power/mem_sleep)]"
+    echo "gbos-sleep: $(logcat -d -s gbos-sleep 2>/dev/null | grep -v '^-' | tail -3 | cut -c19- | tr '\n' ';')"
+    echo "Last wake-up: $(dmesg | grep -E 'PM: suspend exit|PM: Wakeup|wakeup source|resume' | tail -3 | tr '\n' ';')"
+    echo "CPU sets: $(for g in top-app foreground background system-background restricted; do printf '%s=%s ' $g $(cat /dev/cpuset/$g/cpus); done)"
   } >> $D/info.txt ) &
 # Shutdown: init stops services with SIGTERM before it unmounts (and SIGKILLs them 3 s later): flush once more.
 bye() { step "stopping at $(up) s (shutdown or reboot)"; sync; exit 0; }

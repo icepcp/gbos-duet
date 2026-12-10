@@ -4,12 +4,12 @@
 # Opens nine apps in turn (am start -W, no force-stop: cold, warm or hot as memory allows), ROUNDS times (default 2),
 # then prints the start times and what memory reclaim cost: file pages re-read (workingset_refault_file), swap-ins,
 # major faults and lmkd kills. It drives the screen: run it only while nobody is using the Duet. Clock, Calendar and
-# Keep are left out (closing them would cancel alarms and reminders). Finish with cleanup: `... duet-switch-bench.sh
+# Keep are left out (closing them would cancel alarms and reminders); Docs too (it opened a Chrome custom tab). Finish with cleanup: `... duet-switch-bench.sh
 # --close` force-stops the nine apps.
 apps="com.android.settings/.Settings com.android.vending/.AssetBrowserActivity com.google.android.apps.photos/.home.HomeActivity
 com.google.android.calculator/com.android.calculator2.Calculator com.google.android.contacts/com.android.contacts.activities.PeopleActivity
 com.google.android.documentsui/com.android.documentsui.LauncherActivity com.google.android.apps.recorder/.ui.recordings.MainActivity
-com.google.android.desktop.texteditor/.MainActivity com.google.android.apps.docs/.app.DesktopMainProxyActivity"
+com.google.android.desktop.texteditor/.MainActivity com.google.android.factory.taskmanager/.MainActivity"
 if [ "$1" = --close ]; then for a in $apps; do am force-stop ${a%%/*}; done; exit 0; fi
 label=$1; rounds=${2:-2}
 v(){ awk -v k=$1 '$1==k{print $2}' /proc/vmstat; }

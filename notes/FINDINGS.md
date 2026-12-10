@@ -2659,3 +2659,44 @@ orientation. The kukui LineageOS port patches HWUI to pre-rotate in GL (`debug.h
 scan out app layers directly and the compositor's 7.5 ms per frame (and the buffer back-pressure behind it) goes.
 Our HWUI is the emulator image's binary: that needs HWUI built from source, a project of its own. Shorter animations
 (0.5× scales) halve the time spent in the slow ones, but that's the user's call.
+
+## Memory and app switching, boot 17 (Dec 10)
+
+The user asked for a faster CPU. It already runs at its top speed whenever there's work: both clusters top out at
+1.989 GHz with no higher step (raising it would mean raising the voltage: not done), they idle at 793 MHz, and nothing
+used the CPU while idle (load 0.48). They never throttled: the first trip is 68 °C, and 52 °C was the most seen under
+the animation test. All measured over adb while the user was away. What follows is how the CPU's time gets used.
+
+**Compilation is complete.** The boot image (`boot.oat`, 13 MB, speed-profile) and system_server (`services.jar`,
+speed) were compiled on the Duet by odrefresh at its first eMMC start, for its cores (`a53,crc,-lse`); every app checked
+(SystemUI, launcher, Settings, Chrome, GMS) is speed-profile. Fully compiling Settings (`-m speed`) made its cold start
+no faster: 1406, 1469, 1395, 1408 ms as shipped; 1539, 1431, 1500, 1486 ms with speed; 1340–1473 ms back on speed-profile.
+Not shipped.
+
+**CPU sets.** The emulator's vendor leaves every cpuset at 0-7, so background work competes with the app on the A73s.
+With four busy loops in the background cgroups, Settings started cold in 2015, 1825, 1858 ms with background on 0-7,
+and 1397, 1790, 1641 ms on 0-3; 1359, 1472, 1534 ms without the load. A lower `cpu.shares` for background (52) on top:
+1523, 1747, 1528 against 1510, 1825, 1738 ms, within the noise. Shipped: background, system-background and restricted
+on 0-3 (vendor gbos.rc, as the kukui port does), applied live too.
+
+**Memory.** 4 GB, 2.9 GB zram (lz4), swappiness 60, MGLRU on. 47 minutes after boot, 1.3–1.6 GB was in swap; since
+boot, 4.3 GB swapped in and 4.4 GB of file pages re-read (`workingset_refault_file`), mostly early (memory PSI was
+0 at the time; 22 s of stall in total). The largest processes:
+- **Dell SupportAssist** (`com.dell.supportassist.alos`), installed by the Play Store at setup because the Duet presents
+  itself as mica: 12 processes in user 10 (agent, file_upload, iot, asset_management, dtm, diagnostics, ...), 75–105 MB
+  RSS each. Useless on a Lenovo, and built to report device data to Dell. Uninstalled for user 10 (`pm uninstall
+  --user 10`; the Play Store can reinstall it): 0 processes afterwards, swap use about 170 MB lower; MemAvailable
+  unchanged (Android refills freed memory with cached apps). Check later that Play didn't put it back.
+- **Two users' Google services.** The desktop runs a headless system user (0) beside the user's (10), and Play
+  services (persistent, main, unstable), Android System Intelligence (`as`, `as.oss`), the media provider and
+  `desktop.alai` each run in both: about 750 MB RSS in user 0's copies. Not tried: removing them from user 0 may break
+  system functions (location, backup, updates). A candidate, with care.
+- mica's other OEM packages (`com.dell.diagnostics`, `com.dell.luxsharerma`, `com.qti.dcf`,
+  `com.qualcomm.qti.poweroffalarm`) don't run: no cost.
+
+**Swappiness: inconclusive.** `scripts/duet-switch-bench.sh`, nine apps opened in turn twice (18 starts) per setting,
+in the order 60, 100, 150, 60: median start 459 / 436 / 422 / 421 ms, p90 1081 / 705 / 756 / 665 ms, file re-reads
+393 / 196 / 114 / 151 MB, swap-ins 1189 / 871 / 991 / 776 MB. The repeat at 60 was as good as 100 and 150, so the
+first run's numbers were the Duet settling; and 16 of 18 starts were hot in every run, so the workload didn't
+pressure memory once warm. The kill counts of those runs are invalid (the log buffer wrapped; fixed since). Left at 60.
+A heavier workload (more and larger apps) could still show a difference.
