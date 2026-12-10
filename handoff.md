@@ -583,6 +583,21 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   Chrome 159 after its Play update (the user opens it twice); measure cold starts myself (`wm_activity_launch_time`,
   after a restart announced on Discord). Then sleep (boot 18). QEMU note: `OVERLAY_KEEP=1` (GUEST=usb) works again; its
   code was lost Dec 8, so GUEST=usb boots between Dec 8 and 10 were all first boots.
+  **Boot 17 on the Duet (Dec 10, 07:35 UTC):** updated, Chrome works (the user), remote access works (I connect
+  through the tunnel; `adb root`). Found and fixed in the tree since (untested in an image): adbd's mDNS announcement
+  on Wi-Fi (`gbos-mdnsguard.sh`), and the charge limit, which did nothing (`tools/gbos-charge.c`, vendor.sh 9e;
+  FINDINGS "Charge limit"). **Live on the Duet until its next restart:** the `_adb` DROP rule, and
+  `/data/local/tmp/gbos-charge test-service` (root cgroup) holding the EC at 80/80, the user's setting. After any
+  restart before the next image: run `gbos-charge get` first (does the EC keep 80/80 across a reboot?), then
+  `cd /data/local/tmp; setsid ./gbos-charge test-service </dev/null >/dev/null 2>&1 &`, move its pid to
+  `/sys/fs/cgroup/cgroup.procs`, and call `service call com.android.server.desktop.power.IDesktopSettingHealthService/default
+  1 i32 2` twice (the first gets DeadObject). Until the next image, turning the limit off in Settings only works
+  while that copy runs. Animations: the user finds them sluggish; measured GPU-bound (shade about 20 fps), and
+  uclamp, blurs off and a fixed GPU clock changed nothing (FINDINGS "Animation speed, boot 17";
+  `scripts/duet-anim-bench.sh`). The structural fix is hardware planes via HWUI pre-rotation (kukui's patch), a
+  project of its own. Next image's checks: `vendor.gbos-charge` running and "registered", the framework's "Sending
+  SustainParams" reaching it, `iptables -L oem_out` with the `_adb` rule, no apexd "is crashing". The USB-debugging
+  notification is still unchecked (`dumpsys notification --noredact | grep -iE "adb|debugg"`).
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement

@@ -2564,3 +2564,98 @@ tunnel:
   minutes after boot, then none: Play services settling, not ongoing load.
 - Serial console note: `settings` from the serial shell fails under enforcing ("Failed transaction"):
   system_server may not write the command's output to `/dev/gsh.o`. Redirect it to `/dev/null`.
+
+## Boot 17 on the Duet: remote access works; adbd's mDNS leak (Dec 10)
+
+The user installed boot 17 with the installer's Update and reported "Updated and chrome works". The build host
+connected through the tunnel 186 s after the Duet booted: `ro.adb.secure=1`, the stored choice `on`,
+`persist.sys.usb.config=adb` (the rule that overrides boot 16's stored `none` worked), `adb root` works. Chrome 159
+from the Play Store starts with the flags file (`--disable-features=SkipVulkanBlocklist,Vulkan,...`).
+
+**mDNS.** adbd registers `_adb._tcp` whenever it listens on TCP, loopback included, and Android 17's system_server
+(AdbDebuggingManager → `MdnsAdvertiser`) advertised it on Wi-Fi with adbd's serial-derived name, port 5555. Nobody
+can connect (adbd is on 127.0.0.1 only), but it tells the local network a debuggable device is there. adbd has no
+switch for it (its strings: only `persist.adb.tradeinmode`). Fix: a DROP rule in netd's `oem_out` chain for
+outgoing UDP 5353 packets containing `_adb` (xt_string, in the Duet's kernel), IPv4 and IPv6. Added by hand, it
+dropped 18 announcements (9 + 9) after an adbd restart; `gbos-mdnsguard.sh`, run by gbos-system.rc once netd runs,
+adds it from the next image on (untested there).
+
+## Charge limit: the framework, the missing service, and the EC's sustainer (Dec 10, boot 17)
+
+The user switched on the 80% charge limit (Settings › Battery); the battery went on charging past 80%.
+
+**The chain.** Settings Intelligence's charging-optimization screen (user 10) calls
+`com.android.server.desktop.power.IDesktopSettingHealthService/default`, `setChargingPolicy(int)` (code 1; 2 = on,
+anything else = off), and writes `Settings.Secure charge_optimization_mode` (1 on, 0 off). DesktopPowerService's
+DesktopChargingOptimizationController (desktop-services.jar) then calls
+`com.android.desktop.power.IDesktopPowerChargeControl/default`, found with plain `ServiceManager.getService` on every
+call, with `setChargingStrategy(ChargingStrategy)`: a union of `SustainParams {lowerPercent, upperPercent}` (tag 0)
+and `reducedRateMilliamps` (tag 1). The bounds are constants: 80/80 on, -1/-1 off. It also reacts to the setting
+itself (about 12 s after `settings put`), and at boot reads the last active user's setting. On the Duet it logged
+"IDesktopPowerChargeControl HAL not available" / "Reconnection to HAL failed": there's no such service.
+
+**mica's service can't be reused.** `vendor.google.desktop.charge-control-hal.qcom` (Rust) writes
+`/sys/class/qcom-battery/charge_control_en`, `/sys/class/power_supply/battery/charge_control_{start,end}_threshold`
+and `usb/input_current_limit`, and converts levels through `vendor.google.desktop.health.IDesktopHealth`
+("calculateRawCapacityFromDisplaySoc"): Qualcomm's battery driver and another mica service. The kernel's
+`cros_charge-control` driver exposes the same thresholds from the ChromeOS EC but depends on `ACPI_BATTERY`.
+
+**The EC can.** krane's EC (RW `krane_v2.0.2771`) reports EC_CMD_CHARGE_CONTROL versions 1 and 2 (`GET_CMD_VERSIONS`
+mask 0x6); version 2 is the battery sustainer (mode, lower, upper; GET and SET). It has no charge-current command
+(0x00A2: invalid) and no display-SoC command (0x0137: result 1, invalid command). With the battery at 89%, a limit
+of 95, 92, 90 or 89 kept it charging; 88, 87 and 85 made the EC switch to mode 1 (idle) within 25 s, and the
+battery read "Discharging", -0.3 A idle and -1 A while animating. So the EC's levels match the battery's own reading,
+which is what Android shows (sbs-battery capacity), within 1%. In idle the Duet runs from its battery until the level
+falls below the lower bound, then charges again: plugged in at the limit it reads "Discharging" and moves between
+about 79 and 81%. ChromeOS's sustainer does the same.
+
+**gbos-charge** (`tools/gbos-charge.c`, vendor.sh step 9e) implements IDesktopPowerChargeControl (version 1, hash
+`aba939fd…5a725`) with libbinder_ndk, built without the NDK as gbos-thermal is. SustainParams 1–99 → EC sustainer at
+those levels; anything else → sustainer off (-1/-1); reducedRateMilliamps → logged and ignored. Its command line
+(`get`, `set L U`, `off`) drives the EC by hand. Tested live from `/data/local/tmp` with `test-service` (no VINTF
+mark: run from /data it loads the system's libbinder, so the binder has system stability and servicemanager takes it
+with no manifest): "Sending SustainParams to HAL: lower=80, upper=80" → "charge limit 80-80%: EC result 0", the EC
+idled; `setChargingPolicy(1)` → "lower=-1, upper=-1" → sustainer off, charging resumed; on again → idle. Two
+behaviours seen: a process started from an adb shell sits in adbd's cgroup and dies when adbd stops (moved to the
+root cgroup for the live copy); and after the service restarts, the framework's first call fails with
+`DeadObjectException` (it kept the old binder), and the next call reconnects. In the image the service is
+VINTF-marked, declared in `com.android.desktop.power.charge_control.gbos.xml` and run by init from /vendor: untested.
+For SELinux enforcing: system_server's `find` on this name is denied today (`default_android_service`), so it needs a
+service_contexts entry and the HAL a domain with /dev/cros_ec.
+
+## Animation speed, boot 17: the GPU is saturated (Dec 10)
+
+The user: "Animations feel very sluggish (this was since the start ...), most likely because this gpu is weak".
+Measured over adb while they were away (no input for 17 minutes). The workload (`scripts/duet-anim-bench.sh`): 3
+rounds of the notification shade (`cmd statusbar expand-notifications`/`collapse`), Settings opened (`am start -W`)
+and closed (Back), and the app list (`KEYCODE_ALL_APPS`/Escape); SurfaceFlinger timestats and gfxinfo cleared
+before each run. 31–33 s per run.
+
+| Run | SF frames (GPU-composited) | avg GPU per composite | composites > 16 ms | late presents | shade: median / janky | launcher median | Settings median |
+|---|---|---|---|---|---|---|---|
+| baseline 1 (cold) | 939 (889) | 8.1 ms | 43 | 192 | 61 ms / 59% | 14 ms | 23 ms |
+| baseline 2 | 898 (877) | 7.6 ms | 51 | 124 | 48 ms / 52% | 8 ms | 14 ms |
+| `uclamp.min` 50, top-app + foreground | 891 (880) | 7.7 ms | 56 | 120 | 48 ms / 51% | 8 ms | 11 ms |
+| window blurs off | 921 (913) | 7.6 ms | 50 | 123 | 48 ms / 50% | 9 ms | 11 ms |
+| GPU governor `performance` (800 MHz) | 921 (900) | 7.5 ms | 49 | 121 | 46 ms / 52% | 8 ms | 10 ms |
+
+**Composition.** Every layer is CLIENT with transform `ROT_270`: the panel scans out portrait, the UI is landscape,
+and MT8183's OVL planes can't rotate by 90°, so SurfaceFlinger's RenderEngine composites every frame on the GPU (the
+open question in COMPAT #2 since boot 15, answered). 7.5 ms is about what a Mali-G72 MP3 needs to blend four
+full-screen 1920×1200 layers. With the shade open the layers are: taskbar, NotificationShade (full screen), status
+bar, launcher (full screen), wallpaper. No blur on any of them.
+
+**The shade.** SystemUI's NotificationShade window (framestats, 77 frames, medians): 5.7 ms drawing on the UI thread,
+13.9 ms issuing draw commands (9.9 of them waiting for a free buffer), 23.7 ms from swap to GPU completion; 78 ms
+from vsync to completion. The CPU side is short; the time is the GPU's, which is shared and in order, so the 24 ms
+includes waiting behind SurfaceFlinger's and the launcher's jobs. panfrost's per-client counters (`profiling` on)
+had SystemUI and SurfaceFlinger keeping the GPU busy back to back, at 0.8 cycles per ns: 800 MHz while jobs run.
+SystemUI's main thread was on a Cortex-A53 in 76% of samples during the animation, but the boost that moves it to
+the A73s changed nothing, nor did blurs off or a fixed GPU clock. The power HAL's touch boost (GPU floor 800 MHz) is
+not in this test (`cmd statusbar` isn't input); the fixed-clock run covers what it would do.
+
+**What would help.** Taking app layers off the GPU: hardware planes need buffers that are already in the panel's
+orientation. The kukui LineageOS port patches HWUI to pre-rotate in GL (`debug.hwui.gl_prerotation`), so its planes
+scan out app layers directly and the compositor's 7.5 ms per frame (and the buffer back-pressure behind it) goes.
+Our HWUI is the emulator image's binary: that needs HWUI built from source, a project of its own. Shorter animations
+(0.5× scales) halve the time spent in the slow ones, but that's the user's call.
