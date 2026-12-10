@@ -53,7 +53,9 @@ Duet can't connect until it gets a new image (`known_hosts` and the address are 
 
 **The off switch:** Settings › System › Developer options › **USB debugging**. Off stops adbd, so the tunnel stops,
 and it stays off after restarts. (If Developer options is hidden: the About page at the bottom of Settings, tap Build
-number seven times.) While the build host is connected, Android shows its "USB debugging connected" notification.
+number seven times.) Untested: whether Android shows its "USB debugging connected" notification for a TCP session
+with no USB connection (UsbDeviceManager posts it; the Duet has no USB gadget). Check with
+`dumpsys notification --noredact | grep -iE "adb|debugg"`.
 
 Without `androidboot.gbos.remote=1` (any QEMU guest of the default disk unless `REMOTE=1`), adb behaves as before
 boot 17: off unless `androidboot.gbos.adbtcp=1`, and on vsock only if someone switches it on.

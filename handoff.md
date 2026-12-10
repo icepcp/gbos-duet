@@ -577,7 +577,9 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   stick's Update mode; briefing `build/out/briefing-boot17.md`. The user's decisions (Dec 10): the VM's login stays
   as it is (option D, no fail2ban or key-only); I may install updates and do what the goal needs through the tunnel
   without asking; **every restart of the Duet is announced on Discord first** (they choose the internal disk at the
-  developer screen). After their update: `adb connect 127.0.0.1:15555`; check the `Remote access:` line in info.txt;
+  developer screen). After their update: `adb connect 127.0.0.1:15555`; check the `Remote access:` line in info.txt, that adbd
+  doesn't announce itself by mDNS (`getprop init.svc.mdnsd`, logcat; the name is an identifier), the "USB debugging
+  connected" notification (`dumpsys notification`), and `/data/local/chrome-command-line`;
   Chrome 159 after its Play update (the user opens it twice); measure cold starts myself (`wm_activity_launch_time`,
   after a restart announced on Discord). Then sleep (boot 18). QEMU note: `OVERLAY_KEEP=1` (GUEST=usb) works again; its
   code was lost Dec 8, so GUEST=usb boots between Dec 8 and 10 were all first boots.
