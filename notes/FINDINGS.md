@@ -2498,3 +2498,18 @@ agent; it had no line numbers):
 - Enforcing (#12) needs apps allowed to read the file. It's created as `system_data_file` under `/data/local`.
 - The file's effect can be checked under QEMU with boot 17's image: chrome://version shows the command line.
 - The Duet result needs 159 installed again.
+
+**Follow-up (Dec 10):**
+- **The feature names are confirmed.** `SkipVulkanBlocklist`, `DefaultANGLEVulkan` and `VulkanFromANGLE` are string
+  literals in the image's own Chrome 150 (`TrichromeLibrary.apk`'s `libmonochrome_64.so`). The file now disables
+  all four: SkipVulkanBlocklist, Vulkan, DefaultANGLEVulkan and VulkanFromANGLE. That also skips ANGLE's failing
+  Vulkan display.
+- **info.txt** now records the file's mode, owner, SELinux label and contents. A file that was never written and a
+  flag that's ignored then look different in the next logs.
+- **The Bluetooth UART column in thermal.txt was empty** in boot 16 and 16e. That means no errors, not a broken
+  probe: `/proc/tty/driver/serial` prints `oe:`/`fe:`/`brk:` only when non-zero. From boot 17 the column always has
+  `rx:`.
+- **info.txt's "Bluetooth UART now"** (tx ~72 KB, rx ~870 B) is taken when gbos-bt finishes, so it isn't a session
+  total.
+- **16e's 12 `Frame reassembly failed` came with no overruns or framing errors counted.** So the bytes went missing
+  somewhere the 8250 doesn't count, perhaps in the DMA receive path. That's for #5.

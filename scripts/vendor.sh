@@ -678,6 +678,9 @@ dmesg -w > $D/kernel.txt 2>&1 &
   { echo; echo "Booted after $(up) s. SurfaceFlinger draws with (ro.hardware.egl=$(getprop ro.hardware.egl)):"
     dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'
     echo "Vulkan driver: [$(getprop ro.hardware.vulkan)] (empty on the Duet: none)"
+    # Chrome's flags file, written by init at post-fs-data (graft.sh, COMPAT #28): mode, owner, label and contents,
+    # so "never written" and "written but not obeyed" can be told apart.
+    echo "Chrome command line: $(ls -lZ /data/local/chrome-command-line 2>&1 | awk '{print $1, $3, $5}') [$(cat /data/local/chrome-command-line 2>&1)]"
     echo "8250 ports: $(cat /sys/module/8250/parameters/nr_uarts 2>/dev/null); tty nodes: $(ls /dev/ttyS* 2>/dev/null | tr '\n' ' ')"
     echo "Bluetooth controllers: [$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')]; local-bd-address in the device tree: $(find /sys/firmware/devicetree/base -name local-bd-address 2>/dev/null | head -1 | grep -q . && echo present || echo absent)"
     echo "Backlight: $(ls -l /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power 2>/dev/null | awk '{printf "%s %s:%s %s; ", $1, $3, $4, $NF}')"
