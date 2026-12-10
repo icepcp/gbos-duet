@@ -611,6 +611,11 @@ QEMU now reaches the Googlebook desktop. What's left in QEMU is cleanup; the mai
   QEMU check (gbos-charge registers and the framework reaches it, `_adb` in oem_out, gbos-sleep says sleep stays off
   with gbos-no-suspend held, cpusets 0-3, no apexd "is crashing"). Also asked: plugged in, stay awake (the default
   in the tree) or sleep like ChromeOS.
+  **Sleep tested live (Dec 10, 09:05 UTC): works** (FINDINGS "Sleep: the first suspends"; COMPAT #7). Deep suspend on
+  battery, woken by the power key; the Bluetooth keyboard can't wake it. Plugged in: stay awake while the project runs,
+  then sleep like ChromeOS (the user). Live now: both boot-time wake locks released, the tree's `gbos-sleep.sh` running
+  from `/data/local/tmp` in the root cgroup. Next: build boot 18 (sleep, charge limit, mDNS rule, cpusets) and its
+  QEMU check.
   The installer image must come from a live image with the formattable `/data` (the builder checks).
   - An installer stick written from Windows (volume-key menu), the eMMC with its own partition IDs and a KERN-B,
     and a QEMU test of the whole path first. Everything ChromeOS's VT2 does for us today needs its replacement

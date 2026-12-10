@@ -2700,3 +2700,57 @@ in the order 60, 100, 150, 60: median start 459 / 436 / 422 / 421 ms, p90 1081 /
 first run's numbers were the Duet settling; and 16 of 18 starts were hot in every run, so the workload didn't
 pressure memory once warm. The kill counts of those runs are invalid (the log buffer wrapped; fixed since). Left at 60.
 A heavier workload (more and larger apps) could still show a difference.
+
+## Sleep: the first suspends, live on boot 17 (Dec 10, 08:45–09:10 UTC)
+
+Boot 17 had never suspended: two wake locks held it from boot, ours (`gbos-no-suspend`, graft.sh, for the USB stick)
+and the emulator's (`emulator_wake_lock`, from `init.setup.ranchu.sh`, released only when
+`ro.boot.qemu.allowsuspend=1`). The user was at the Duet for the test; each step was announced on Discord first.
+The test scripts are now `scripts/duet-suspend-test.sh`.
+
+**Staged (`/sys/power/pm_test`), each stage resumes by itself after ~5 s:** freezer, devices, platform and processors
+all suspended and resumed (write returned 0, Wi-Fi back each time). `core` was refused once: `alarmtimer` returned
+-16 (EBUSY) because an Android alarm was due within 2 s. Not a driver fault.
+
+**Forced deep suspend with the screen on** (`echo mem > /sys/power/state`, started by a volume-down press): it went
+all the way down (CPUs 1-7 off through PSCI, "Checking wakeup interrupts") and resumed cleanly, but after 0.6–1.5 s,
+"Resume cause unknown". An `s2idle` attempt was refused by `alarmtimer` (-16) like the core stage. With the screen
+on Android always has a wake-up alarm due within seconds (`dumpsys alarm`: the network stack's
+`Dhcp6AddrRegTracker.wlan0.KICK` alone had 70 wake-ups), and the RTC wakes the Duet for it. The test was the wrong one,
+not a failure. (The first key watcher never fired: `getevent -l | while read` sees nothing, because getevent buffers
+into a pipe; `getevent -lc 4` in a loop works.)
+
+**Real sleep, Android driving it** (both locks released by hand, screen off with the power key, on battery):
+
+| Suspend | Asleep | Woken by |
+|---|---|---|
+| 1 | 44 s | IRQ 198, `mt6358-irq` (the PMIC: its RTC, for an Android alarm) |
+| 2 | 16 s | `mt6358-irq` |
+| 3 | 12 s | `mt6358-irq` |
+| 4 | 61 s | `mt6358-irq` |
+| 5 | 102 s | IRQ 167, `chromeos-ec`: the power key |
+
+A key on the Bluetooth keyboard didn't wake it (the user: "as expected"); the power key did. After the resume:
+Wi-Fi authenticated 1 s after "suspend exit" (so the tunnel returned), the Bluetooth keyboard's HID link reconnected
+by itself, `gbos-charge get` still read the sustainer at 80-80, and the kernel logged no driver errors (the
+`msdc_track_cmd_data` lines on the SDIO bus come with every Wi-Fi power-up, awake too). The battery current read by
+healthd right after each resume was about -15 mA, against -150 to -560 mA awake with the screen off: a hint, not a
+measurement, of the draw asleep.
+
+**Plugged in, Googlebook has its own rule:** with a charger online, the screen going off logs
+`DesktopPowerService: Screen OFF while plugged in: acquiring screen-off wakelock for 1585000ms` and holds the
+partial wake lock `DesktopPowerService:ScreenOff` (system_server) for ~26 minutes, then sleeps: ChromeOS's idea of a
+longer delay on AC. `gbos-sleep.sh` holds `gbos-on-ac` on top, so the Duet stays awake on AC while the work is
+remote; the user's choice (Dec 10) is to keep that while the project runs and then sleep on AC like ChromeOS, which
+only needs `persist.gbos.sleep.on_ac=1` or dropping the lock. On the same screen-off, `DesktopPowerService` logs
+"Skipped screen state notification: Desktop Health HAL is null": another of mica's HALs the image lacks
+(not yet looked at).
+
+**The power key:** `mShortPressOnPowerBehavior=6` (`SHORT_PRESS_POWER_LOCK_OR_SLEEP`, from mica's framework
+config): the first press with the screen on locks (shows the lock screen), a press on the lock screen turns the screen
+off. Like a laptop, not like a tablet. It can be overlaid (`config_shortPressOnPowerBehavior`) if the user wants one
+press.
+
+**Live until the next restart:** `gbos-sleep.sh` from the tree runs from `/data/local/tmp` (root cgroup); it logged
+"sleep allowed: super on /dev/block/mmcblk0p4" and "plugged in: staying awake". Both boot-time locks are released.
+
