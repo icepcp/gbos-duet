@@ -1038,6 +1038,26 @@ service gbos-tunnel /vendor/bin/gbos-tunnel.sh
     seclabel u:r:su:s0
 RC
 
+# adbd announces itself by mDNS whenever it listens on TCP (setup_adb: the first address with a port), loopback
+# included, and Android 17's system_server advertises that on Wi-Fi (AdbdServicesManager, "adb-<serial>-<id>
+# ._adb._tcp", port 5555: boot 17's first start on the Duet). Nobody can connect (adbd is on loopback only), but it
+# tells the network there's a debuggable device, and adbd has no switch for it. So netd's OEM output chain drops
+# outgoing mDNS packets that mention "_adb" (xt_string), and nothing else. Started by gbos-system.rc once netd runs,
+# with remote access only; it waits for netd's chain. The same rule added by hand on the Duet (boot 17) dropped 18
+# announcements after an adbd restart (9 IPv4, 9 IPv6); this script and its trigger are untested until the next boot.
+sudo tee $SV/bin/gbos-mdnsguard.sh >/dev/null <<'EOF'
+#!/system/bin/sh
+# gbos-duet: drop adb's mDNS announcements (scripts/vendor.sh step 9d; docs/remote-access.md)
+i=0; until iptables -w -L oem_out -n >/dev/null 2>&1 && ip6tables -w -L oem_out -n >/dev/null 2>&1; do
+  i=$((i + 1)); [ $i -ge 60 ] && { echo "gbos-mdnsguard: no oem_out chain" > /dev/kmsg; exit 1; }; sleep 1; done
+for t in iptables ip6tables; do
+  $t -w -C oem_out -p udp --dport 5353 -m string --string _adb --algo bm -j DROP 2>/dev/null ||
+    $t -w -A oem_out -p udp --dport 5353 -m string --string _adb --algo bm -j DROP ||
+    echo "gbos-mdnsguard: $t rule failed" > /dev/kmsg
+done
+EOF
+sudo chmod 755 $SV/bin/gbos-mdnsguard.sh; sudo chown root:2000 $SV/bin/gbos-mdnsguard.sh
+
 # 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
 #    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the
 #    labels set by hand above. rebuild.sh checks all four partitions' labels before packing.

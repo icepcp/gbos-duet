@@ -185,6 +185,11 @@ on property:init.svc.adbd=running && property:sys.boot_completed=1 && property:r
 on property:init.svc.adbd=stopped && property:ro.boot.gbos.remote=1
     stop gbos-tunnel
 
+# adb's mDNS announcements dropped once netd runs (vendor's gbos-mdnsguard.sh, vendor.sh step 9d). Here, not in
+# vendor's .rc: init.svc.netd is a property vendor_init may not read.
+on property:init.svc.netd=running && property:ro.boot.gbos.remote=1
+    exec_background u:r:su:s0 -- /vendor/bin/gbos-mdnsguard.sh
+
 # Chrome's own flags (COMPAT.md #28): Chrome 159 from the Play Store (Dec 10) killed its browser at every start,
 # "[FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc] GPU process isn't usable. Goodbye.", while its GPU
 # process was running fine on GLES (the Mali, Mesa) after ANGLE's Vulkan failed: the Duet has no Vulkan. 150 (the
