@@ -2743,8 +2743,11 @@ partial wake lock `DesktopPowerService:ScreenOff` (system_server) for ~26 minute
 longer delay on AC. `gbos-sleep.sh` holds `gbos-on-ac` on top, so the Duet stays awake on AC while the work is
 remote; the user's choice (Dec 10) is to keep that while the project runs and then sleep on AC like ChromeOS, which
 only needs `persist.gbos.sleep.on_ac=1` or dropping the lock. On the same screen-off, `DesktopPowerService` logs
-"Skipped screen state notification: Desktop Health HAL is null": another of mica's HALs the image lacks
-(not yet looked at).
+"Skipped screen state notification: Desktop Health HAL is null": another of mica's HALs the image lacks:
+`vendor.google.desktop.health.IDesktopHealth/default` (desktop-services.jar). DesktopPowerService also logs
+"Skipped syncing Charge Limit" and "Skipped syncing Battery Saver Mode" for it, and would pull the battery's time to
+shutdown from it. The charge limit doesn't need it (it works through `IDesktopPowerChargeControl`, gbos-charge); what
+the screen-state and battery-saver calls do on mica (EC power hints?) is not known. A later item.
 
 **The power key:** `mShortPressOnPowerBehavior=6` (`SHORT_PRESS_POWER_LOCK_OR_SLEEP`, from mica's framework
 config): the first press with the screen on locks (shows the lock screen), a press on the lock screen turns the screen
