@@ -2748,8 +2748,8 @@ only needs `persist.gbos.sleep.on_ac=1` or dropping the lock. On the same screen
 
 **The power key:** `mShortPressOnPowerBehavior=6` (`SHORT_PRESS_POWER_LOCK_OR_SLEEP`, from mica's framework
 config): the first press with the screen on locks (shows the lock screen), a press on the lock screen turns the screen
-off. Like a laptop, not like a tablet. It can be overlaid (`config_shortPressOnPowerBehavior`) if the user wants one
-press.
+off. Like a laptop, not like a tablet. It could be overlaid (`config_shortPressOnPowerBehavior`); the user keeps Googlebook's
+behaviour (Dec 10).
 
 **Live until the next restart:** `gbos-sleep.sh` from the tree runs from `/data/local/tmp` (root cgroup); it logged
 "sleep allowed: super on /dev/block/mmcblk0p4" and "plugged in: staying awake". Both boot-time locks are released.
