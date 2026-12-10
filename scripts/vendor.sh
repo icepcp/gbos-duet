@@ -680,6 +680,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
     echo "Vulkan driver: [$(getprop ro.hardware.vulkan)] (empty on the Duet: none)"
     # Remote access (docs/remote-access.md): its switch, adbd, the tunnel and the settings they run with.
     echo "Remote access: remote=$(getprop ro.boot.gbos.remote) adbd=$(getprop init.svc.adbd) tunnel=$(getprop init.svc.gbos-tunnel) listen=$(getprop service.adb.listen_addrs) usb_config=$(getprop persist.sys.usb.config) secure=$(getprop ro.adb.secure) choice=$(getprop persist.gbos.remote.adb)"
+    # Charge limit (step 9e): the service, the EC's sustainer as it is now, and the setting (user 10 is the Duet's).
+    echo "Charge limit: service=$(getprop init.svc.vendor.gbos-charge) ec=[$(/vendor/bin/hw/gbos-charge get 2>&1)] setting=$(settings get --user $(am get-current-user) secure charge_optimization_mode 2>/dev/null)"
     # Chrome's flags file, written by init at post-fs-data (graft.sh, COMPAT #28): mode, owner, label and contents,
     # so "never written" and "written but not obeyed" can be told apart.
     echo "Chrome command line: $(ls -lZ /data/local/chrome-command-line 2>&1 | awk '{print $1, $3, $5}') [$(cat /data/local/chrome-command-line 2>&1)]"
@@ -976,6 +978,40 @@ sudo tee $SV/etc/vintf/manifest/android.hardware.thermal-service.gbos.xml >/dev/
         <name>android.hardware.thermal</name>
         <version>3</version>
         <fqname>IThermal/default</fqname>
+    </hal>
+</manifest>
+EOF
+
+# 9e. Charge limit (COMPAT, "Charge limit"): tools/gbos-charge.c, the IDesktopPowerChargeControl/default service
+#    Googlebook's charge-limit setting calls (DesktopChargingOptimizationController, desktop-services.jar). Without it
+#    the framework logs "HAL not available" and the battery charges to 100%. It sets the EC's battery sustainer
+#    (EC_CMD_CHARGE_CONTROL v2); mica's own service is Qualcomm-only (the source says why). Built as the thermal HAL
+#    is (9c), against the same libraries. Root, for /dev/cros_ec (0600 root), in su like our other services.
+#    The Duet (boot 17, by hand from /data/local/tmp): the framework's "lower=80, upper=80" reached the EC
+#    ("EC result 0"), the EC went idle and the battery stopped charging at 88%; off turned the sustainer off.
+clang --target=aarch64-linux-android35 -march=armv8-a -mno-outline-atomics -O2 -fPIE -ffreestanding -nostdinc \
+  -isystem "$(clang -print-resource-dir)/include" -fno-stack-protector -Wall -Wextra -Werror \
+  -c -o $B/gbos-charge.o $HOME/gbos-duet/tools/gbos-charge.c
+ld.lld -pie --dynamic-linker=/system/bin/linker64 -z now -z relro -z noexecstack --hash-style=gnu --build-id=sha1 \
+  --allow-shlib-undefined -o $B/gbos-charge $B/gbos-charge.o -L$TL -lbinder_ndk -llog -lc
+[ "$($HOME/gbos-duet/scripts/isa_realhits.sh $B/gbos-charge | awk '{print $1}')" = 0 ] ||
+  { echo "charge HAL: instructions the Duet lacks" >&2; exit 1; }
+sudo install -m 755 -o root -g 2000 $B/gbos-charge $SV/bin/hw/gbos-charge
+sudo tee $SV/etc/init/gbos-charge.rc >/dev/null <<'EOF'
+# gbos-duet: the Duet's charge limit, tools/gbos-charge.c (scripts/vendor.sh, step 9e)
+service vendor.gbos-charge /vendor/bin/hw/gbos-charge
+    class hal
+    user root
+    group root
+    interface aidl com.android.desktop.power.IDesktopPowerChargeControl/default
+    seclabel u:r:su:s0
+EOF
+sudo tee $SV/etc/vintf/manifest/com.android.desktop.power.charge_control.gbos.xml >/dev/null <<'EOF'
+<!-- gbos-duet: the Duet's charge limit, tools/gbos-charge.c (scripts/vendor.sh, step 9e) -->
+<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>com.android.desktop.power</name>
+        <fqname>IDesktopPowerChargeControl/default</fqname>
     </hal>
 </manifest>
 EOF
