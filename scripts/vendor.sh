@@ -678,6 +678,8 @@ dmesg -w > $D/kernel.txt 2>&1 &
   { echo; echo "Booted after $(up) s. SurfaceFlinger draws with (ro.hardware.egl=$(getprop ro.hardware.egl)):"
     dumpsys SurfaceFlinger 2>/dev/null | grep -E '^GLES: |EGL implementation'
     echo "Vulkan driver: [$(getprop ro.hardware.vulkan)] (empty on the Duet: none)"
+    # Remote access (docs/remote-access.md): its switch, adbd, the tunnel and the settings they run with.
+    echo "Remote access: remote=$(getprop ro.boot.gbos.remote) adbd=$(getprop init.svc.adbd) tunnel=$(getprop init.svc.gbos-tunnel) listen=$(getprop service.adb.listen_addrs) usb_config=$(getprop persist.sys.usb.config) secure=$(getprop ro.adb.secure) defaulted=$(getprop persist.gbos.remote.defaulted)"
     # Chrome's flags file, written by init at post-fs-data (graft.sh, COMPAT #28): mode, owner, label and contents,
     # so "never written" and "written but not obeyed" can be told apart.
     echo "Chrome command line: $(ls -lZ /data/local/chrome-command-line 2>&1 | awk '{print $1, $3, $5}') [$(cat /data/local/chrome-command-line 2>&1)]"
@@ -977,6 +979,42 @@ sudo tee $SV/etc/vintf/manifest/android.hardware.thermal-service.gbos.xml >/dev/
     </hal>
 </manifest>
 EOF
+
+# 9d. Remote access (docs/remote-access.md, COMPAT #1): the Duet holds one SSH connection to the build host and
+#    forwards the host's 127.0.0.1:15555 to its own adbd (127.0.0.1:5555 only, key-checked: graft.sh). The client is
+#    Dropbear's, static (sources.sh tools); its key and the host's address live in ~/.config/gbos-duet/tunnel, never
+#    in the repo. The host's account for it (gbos-tunnel) may only hold that one reverse forward. known_hosts pins the
+#    host's ed25519 key for its public address and for QEMU's 10.0.2.2: an unknown key means no connection
+#    (BatchMode). The service runs only while adbd does (gbos-system.rc), as nobody (key 0400 nobody), in su like our
+#    other services; init restarts it 30 s after a drop. ExitOnForwardFailure: a forward the host refuses (a stale
+#    session still holding the port) ends the connection, so the next try gets it.
+RA=$HOME/.config/gbos-duet/tunnel; DBC=$HOME/gbos-duet/build/host/dropbear/dbclient
+[ -s $RA/duet_key ] && [ -s $RA/host.conf ] && [ -x $DBC ] ||
+  { echo "remote access: need $RA/duet_key, $RA/host.conf and $DBC (docs/remote-access.md)" >&2; exit 1; }
+GBOS_TUNNEL_HOST=$(sed -n 's/^GBOS_TUNNEL_HOST=//p' $RA/host.conf)
+python3 -I -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$GBOS_TUNNEL_HOST" ||
+  { echo "remote access: GBOS_TUNNEL_HOST in $RA/host.conf is not an IP address" >&2; exit 1; }
+[ "$($HOME/gbos-duet/scripts/isa_realhits.sh $DBC | awk '{print $1}')" = 0 ] || { echo "dbclient: not ARMv8.0-clean" >&2; exit 1; }
+sudo install -m 755 -o root -g 2000 $DBC $SV/bin/gbos-dbclient
+sudo install -d -m 755 -o root -g root $SV/etc/gbos/tunnel $SV/etc/gbos/tunnel/.ssh
+sudo install -m 400 -o 9999 -g 9999 $RA/duet_key $SV/etc/gbos/tunnel/duet_key
+hk=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
+printf '%s %s\n10.0.2.2 %s\n' "$GBOS_TUNNEL_HOST" "$hk" "$hk" | sudo tee $SV/etc/gbos/tunnel/.ssh/known_hosts >/dev/null
+sudo chmod 644 $SV/etc/gbos/tunnel/.ssh/known_hosts
+sudo tee $SV/etc/init/gbos-tunnel.rc >/dev/null <<RC
+# gbos-duet: remote access (docs/remote-access.md; scripts/vendor.sh, step 9d). Started and stopped with adbd by
+# gbos-system.rc when androidboot.gbos.remote=1 (the Duet's command line). QEMU guests (run_qemu.sh) pass
+# tunnel_host=10.0.2.2 (the host, through QEMU's network) and tunnel_port=15556, so a test never takes the Duet's port.
+# Its messages (connection lost, host key refused) go to the kernel log, which gbos-logsave keeps.
+service gbos-tunnel /vendor/bin/gbos-dbclient -N -T -K 30 -i /vendor/etc/gbos/tunnel/duet_key -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:\${ro.boot.gbos.tunnel_port:-15555}:127.0.0.1:5555 gbos-tunnel@\${ro.boot.gbos.tunnel_host:-$GBOS_TUNNEL_HOST}
+    user nobody
+    group nobody inet
+    setenv HOME /vendor/etc/gbos/tunnel
+    restart_period 30
+    stdio_to_kmsg
+    disabled
+    seclabel u:r:su:s0
+RC
 
 # 10. SELinux (COMPAT #12): our policy additions (sepolicy/), compiled with the platform's into
 #    precompiled_sepolicy. Every vendor file then gets its label from the file_contexts, which overrides the

@@ -84,6 +84,28 @@ echo "== system: VINTF entries for mica's system_server services"
 # mica's fourth fragment, manifest_gscd.xml, is for its security-chip daemon, which this system doesn't have.
 for f in com.android.desktop.drm_network com.android.desktop.video_chat com.google.android.snapshot; do
   sudo cp -a /mnt/gb/system_a/system/etc/vintf/manifest/$f.xml $S/system/system/etc/vintf/manifest/; done
+# adb checks keys (remote access, docs/remote-access.md; COMPAT #1). The emulator's system_ext build.prop has the
+# GSI's ro.adb.secure=0 (no key asked for, with root: fine for a QEMU guest on the host's loopback, not for a device
+# reachable from a network). With 1, adbd accepts only keys in /adb_keys (the system root's link to product's
+# etc/security/adb_keys) and /data/misc/adb/adb_keys, and asks on screen for any other ("Allow USB debugging?").
+# The one built in is the build host's adb key, as the QEMU disk's initrd already carries (build_qemu_disk.sh), so
+# QEMU's adb and the Duet's tunnel both work without a prompt. Only its key part: the comment names the host.
+sudo sed -i 's/^ro\.adb\.secure=0$/ro.adb.secure=1/' $S/system_ext/etc/build.prop
+sudo grep -qx 'ro.adb.secure=1' $S/system_ext/etc/build.prop || { echo "system_ext build.prop: no ro.adb.secure=1" >&2; exit 1; }
+sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system_ext/etc/build.prop
+sudo touch -r /mnt/emu/system_ext/etc/build.prop $S/system_ext/etc/build.prop
+[ -s ~/.android/adbkey.pub ] || { echo "no build-host adb key (~/.android/adbkey.pub): run 'adb start-server' once" >&2; exit 1; }
+awk '{print $1, "gbos-build-host"}' ~/.android/adbkey.pub | sudo tee $S/product/etc/security/adb_keys >/dev/null
+sudo chmod 644 $S/product/etc/security/adb_keys
+sudo setfattr -n security.selinux -v u:object_r:adb_keys_file:s0 $S/product/etc/security/adb_keys
+sudo touch -r $MP/etc/build.prop $S/product/etc/security/adb_keys
+# And adb is off unless something switches it on: the system build.prop's default USB config is the emulator's "adb".
+# With remote access, gbos-system.rc switches it on once, and from then on Settings' USB debugging switch decides;
+# that switch writes "" when off, and a cleared persistent property falls back to this default.
+sudo sed -i 's/^persist\.sys\.usb\.config=adb$/persist.sys.usb.config=none/' $S/system/system/build.prop
+sudo grep -qx 'persist.sys.usb.config=none' $S/system/system/build.prop || { echo "system build.prop: no usb config none" >&2; exit 1; }
+sudo setfattr -n security.selinux -v u:object_r:system_file:s0 $S/system/system/build.prop
+sudo touch -r /mnt/emu/system/system/build.prop $S/system/system/build.prop
 echo "== system_ext: gbos-system.rc (settings only the system side's init may make)"
 # SELinux keeps vendor_init (vendor's .rc files, vendor build.prop) from setting system properties or holding wake
 # locks. In permissive mode it only logged that (Duet boot 10); enforcing, these would silently not happen.
@@ -105,8 +127,9 @@ on early-init && property:ro.boot.gbos.target=duet
     # the stack skips the extension (AOSP msft.cc, hci_hal_android.cc).
     setprop bluetooth.hci.msft_vendor_opcode 0
 
-# adb (COMPAT.md #1): it asks for no key (ro.adb.secure=0, the emulator's) and gives root, so it stays off the network
-# unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the build host's loopback only).
+# adb (COMPAT.md #1): until boot 17 it asked for no key (the emulator's ro.adb.secure=0; now 1, above), and it gives
+# root, so it stays off the network unless run_qemu.sh passes androidboot.gbos.adbtcp=1 (QEMU forwards :5555 to the
+# build host's loopback only), or remote access is on (below).
 # On boots 6-9 the Duet's adbd listened on tcp:5555 over Wi-Fi and advertised itself by mDNS: the emulator's
 # defaults switch adb on (persist.sys.usb.config=adb, ranchu-adb-start's adb_enabled=1), and with no USB gadget
 # (the Duet's port is host-only) adbd falls back to tcp:5555 by itself, whatever service.adb.tcp.port says.
@@ -116,16 +139,38 @@ on early-init && property:ro.boot.gbos.target=duet
 on early-init
     setprop service.adb.listen_addrs vsock:5555
 
+# Remote access (docs/remote-access.md): androidboot.gbos.remote=1, on the Duet's command line (kernel/cmdline-duet.txt).
+# adbd listens on the Duet's own loopback only (no vsock either: apps can reach that), and vendor's gbos-tunnel, an
+# SSH client, carries the build host to it: the host's 127.0.0.1:15555 is the Duet's 127.0.0.1:5555. Keys are checked.
+on early-init && property:ro.boot.gbos.remote=1
+    setprop service.adb.listen_addrs tcp:localhost:5555
+
+# Last, so it wins in a QEMU guest of the Duet's image (GUEST=usb/emmc: remote=1 too): QEMU's port forward reaches the
+# guest's network address, not its loopback. tcp:5555 covers the loopback, so the guest's tunnel works as well.
 on early-init && property:ro.boot.gbos.adbtcp=1
     setprop service.adb.listen_addrs tcp:5555,vsock:5555
 
-# After load_persist_props (post-fs-data), before system_server's AdbService reads it; it overrides a value persisted
-# by an earlier build on the same stick (data-keeping updates) and the system build.prop's default (adb).
-on zygote-start
+# After load_persist_props (post-fs-data), before system_server's AdbService reads it. Without remote access it
+# overrides a value persisted by an earlier build on the same disk (data-keeping updates).
+on zygote-start && property:ro.boot.gbos.remote=
     setprop persist.sys.usb.config none
 
 on zygote-start && property:ro.boot.gbos.adbtcp=1
     setprop persist.sys.usb.config adb
+
+# With remote access, adb is switched on at the first start of a build that has it (the marker remembers that), and
+# from then on Settings decides: Developer options > USB debugging. That switch stores its state in
+# persist.sys.usb.config (UsbDeviceManager: "adb", or "" when off) and starts or stops adbd, and the tunnel follows
+# adbd. So turning USB debugging off closes the tunnel and keeps it closed across restarts.
+on zygote-start && property:ro.boot.gbos.remote=1 && property:persist.gbos.remote.defaulted=
+    setprop persist.sys.usb.config adb
+    setprop persist.gbos.remote.defaulted 1
+
+on property:init.svc.adbd=running && property:ro.boot.gbos.remote=1
+    start gbos-tunnel
+
+on property:init.svc.adbd=stopped && property:ro.boot.gbos.remote=1
+    stop gbos-tunnel
 
 # Chrome's own flags (COMPAT.md #28): Chrome 159 from the Play Store (Dec 10) killed its browser at every start,
 # "[FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc] GPU process isn't usable. Goodbye.", while its GPU

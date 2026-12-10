@@ -11,12 +11,18 @@ B=~/gbos-duet/build; O=$B/out; E=~/gbos-duet/dl/emu/arm64-v8a
 # ADBTCP=0 boots without androidboot.gbos.adbtcp=1, as the Duet does: adb then stays off (COMPAT.md #1), so use the
 # serial shell (scripts/gsh.py). The default, 1, gives adb on 127.0.0.1:5555.
 [ "${ADBTCP:-1}" = 1 ] && ADBTCP_ARG=androidboot.gbos.adbtcp=1 || ADBTCP_ARG=
+# Remote access (docs/remote-access.md): a guest's tunnel goes to the host through QEMU's network (10.0.2.2) and holds
+# the test port, 15556, never the Duet's 15555 (the host's gbos-tunnel account allows both). The Duet's command line
+# turns it on (GUEST=usb/emmc); REMOTE=1 turns it on for the default disk too, and REMOTE=1 ADBTCP=0 is the Duet's
+# setup: then `adb connect 127.0.0.1:15556` reaches the guest only through the tunnel.
+TUNNEL_ARG="androidboot.gbos.tunnel_host=10.0.2.2 androidboot.gbos.tunnel_port=15556"
+[ "${REMOTE:-0}" = 1 ] && TUNNEL_ARG="androidboot.gbos.remote=1 $TUNNEL_ARG"
 KERNEL=${KERNEL:-$E/kernel-ranchu}
 CMD="console=ttyAMA0 earlycon printk.devkmsg=on loglevel=1 androidboot.console=ttyAMA0 androidboot.hardware=ranchu \
 androidboot.boot_devices=a003e00.virtio_mmio androidboot.selinux=${SELINUX:-permissive} androidboot.serialno=GBOSDUET01 \
 androidboot.verifiedbootstate=orange androidboot.gbos.target=qemu androidboot.qemu=1 qemu=1 androidboot.lcd.density=160 \
 androidboot.hardware.gralloc=minigbm androidboot.hardwareegl=angle androidboot.hardware.vulkan=pastel \
-androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 ${ADBTCP_ARG} ${EXTRA_CMDLINE:-}"
+androidboot.debug.hwui.renderer=skiagl androidboot.opengles.version=196610 ${ADBTCP_ARG} ${TUNNEL_ARG} ${EXTRA_CMDLINE:-}"
 INITRD=${INITRD:-$O/initrd.img}
 DRIVE="-drive if=none,id=d0,file=$O/disk.raw,format=raw,cache=unsafe -device virtio-blk-device,drive=d0"
 if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
@@ -32,7 +38,7 @@ if [ "${GUEST:-}" = usb ] || [ "${GUEST:-}" = emmc ]; then
   CMD="$(sed -e 's/console=tty0/console=ttyAMA0 earlycon/' -e 's/androidboot.console=ttyS0/androidboot.console=ttyAMA0/' \
     -e "s/%U/$U/" -e "s/androidboot.hardwareegl=mesa/androidboot.hardwareegl=${EGL:-angle}/" \
     -e "s/androidboot.selinux=permissive/androidboot.selinux=${SELINUX:-permissive}/" \
-    $HOME/gbos-duet/kernel/cmdline-duet.txt) androidboot.hardware.vulkan=pastel ${ADBTCP_ARG} ${EXTRA_CMDLINE:-}"
+    $HOME/gbos-duet/kernel/cmdline-duet.txt) androidboot.hardware.vulkan=pastel ${ADBTCP_ARG} ${TUNNEL_ARG} ${EXTRA_CMDLINE:-}"
   # Boot a throwaway copy-on-write overlay, never the image itself: a boot formats userdata and stores a metadata
   # key, and the image must stay pristine for the stick. (OVERLAY_KEEP=1 resumes the previous overlay.)
   # WARM=1: put the overlay on top of a saved, completed first boot (scripts/qemu_warm_save.sh) instead of the bare

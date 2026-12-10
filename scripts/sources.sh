@@ -5,7 +5,8 @@
 #   deps    apt packages for the whole pipeline incl. kernel build + ChromeOS signing (Ubuntu 22.04, arm64 host)
 #   fetch   download into dl/ and verify the pinned checksums (~10.7 GB of zips, plus the Duet Wi-Fi firmware)
 #   tools   build secilc 3.10 into build/host/selinux (sepolicy.sh compiles the SELinux policy with it), and a static
-#           cgpt into build/host/vboot (the eMMC installer's initramfs; docs/emmc-install.md)
+#           cgpt into build/host/vboot (the eMMC installer's initramfs; docs/emmc-install.md), and a static Dropbear
+#           client into build/host/dropbear (remote access's SSH tunnel; docs/remote-access.md)
 #   unpack  mica.raw, super partitions, emulator ramdisk.cpio, Cuttlefish vendor + Vulkan/runtime APEX payloads
 #   mount   /mnt/gb/*, /mnt/emu/*, /mnt/emu/rt, /mnt/cf/{vendor,vk}
 set -euo pipefail
@@ -79,6 +80,7 @@ tools() { # secilc 3.10, linked statically against libsepol 3.10 (its own Makefi
   gcc -O2 -I$T/inc -o $T/secilc $T/secilc-3.10/secilc.c $T/libsepol-3.10/src/libsepol.a   # <sepol/cil/cil.h>
   echo "built $T/secilc"
   cgpt_static
+  dropbear_static
 }
 
 # cgpt for the eMMC installer's initramfs (docs/emmc-install.md): static, from vboot_reference's R99 branch (the
@@ -94,6 +96,33 @@ cgpt_static() {
   make -s -C $T -j"$(nproc)" STATIC=1 USE_FLASHROM=0 WERROR= cgpt >/dev/null
   file $T/build/cgpt/cgpt | grep -q 'statically linked' || { echo "cgpt: not static" >&2; exit 1; }
   echo "built $T/build/cgpt/cgpt"
+}
+
+# Dropbear's SSH client (dbclient) and key tool, static, for the Duet's remote-access tunnel (docs/remote-access.md):
+# the Duet runs dbclient as a vendor service and holds one reverse forward to this host. Static glibc: Android has no
+# glibc, and none of glibc's NSS is needed (no user lookup: "Trying anyway"; the host is an IP address; HOME is set).
+# Pinned by tag and commit. Client only, with only what the tunnel uses: no local forwards, agent, password or
+# keyboard-interactive auth, netcat, proxy command or X11. dropbearkey runs on this (arm64) host too.
+DROPBEAR_TAG=DROPBEAR_2026.95; DROPBEAR_COMMIT=c83774d6d8271172def0d430af521b4605133e0d
+dropbear_static() {
+  local T=$ROOT/build/host/dropbear
+  if [ -x $T/dbclient ] && [ -x $T/dropbearkey ]; then echo "ok $T/dbclient"; return; fi
+  rm -rf $T; git clone -q --depth 1 --branch $DROPBEAR_TAG https://github.com/mkj/dropbear.git $T
+  [ "$(git -C $T rev-parse HEAD)" = $DROPBEAR_COMMIT ] || { echo "dropbear: not commit $DROPBEAR_COMMIT" >&2; exit 1; }
+  cat > $T/localoptions.h <<'H'
+#define DROPBEAR_CLI_LOCALTCPFWD 0
+#define DROPBEAR_CLI_AGENTFWD 0
+#define DROPBEAR_CLI_PASSWORD_AUTH 0
+#define DROPBEAR_CLI_INTERACT_AUTH 0
+#define DROPBEAR_CLI_NETCAT 0
+#define DROPBEAR_CLI_PROXYCMD 0
+#define DROPBEAR_X11FWD 0
+H
+  ( cd $T && ./configure -q --enable-static --disable-zlib --disable-syslog --disable-lastlog --disable-utmp \
+      --disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline CFLAGS="-O2 -march=armv8-a" \
+      >/dev/null && make -s -j"$(nproc)" PROGRAMS="dbclient dropbearkey" STATIC=1 >/dev/null )
+  file $T/dbclient | grep -q 'statically linked' || { echo "dbclient: not static" >&2; exit 1; }
+  echo "built $T/dbclient"
 }
 
 unpack() {
